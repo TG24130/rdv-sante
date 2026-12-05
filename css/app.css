@@ -71,14 +71,16 @@ main { max-width: 640px; margin: 0 auto; padding: 20px 16px; outline: none; }
 /* Prochain rendez-vous */
 .prochain {
   display: block; width: 100%; text-align: left; font: inherit; cursor: pointer;
-  background: var(--bleu); color: #fff; border: 0; border-radius: 20px;
+  background: var(--c, var(--bleu)); color: #fff; border: 0; border-radius: 20px;
   padding: 20px 22px 22px; margin: 4px 0 20px;
   box-shadow: 0 6px 18px rgba(20,58,108,.25);
 }
-.prochain .etiquette {
+.etiquettes { display: flex; flex-wrap: wrap; gap: 8px; }
+.prochain .etiquette, .tete-fiche .etiquette {
   display: inline-block; background: #fff; color: var(--bleu-fonce);
   font-weight: 700; font-size: 16px; padding: 4px 12px; border-radius: 99px;
 }
+.etiquette.pour { background: rgba(255,255,255,.18); color: #fff; border: 2px solid rgba(255,255,255,.7); padding: 2px 12px; }
 .prochain .quand { font-size: 17px; margin-top: 14px; opacity: .92; }
 .prochain .jour { font-size: 26px; font-weight: 700; margin-top: 2px; }
 .prochain .heure { font-size: 40px; font-weight: 700; line-height: 1.1; margin-top: 4px; }
@@ -93,19 +95,22 @@ main { max-width: 640px; margin: 0 auto; padding: 20px 16px; outline: none; }
   width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
   background: #fff; border: 2px solid var(--trait); border-radius: var(--rayon);
   padding: 12px 14px; min-height: 76px;
+  border-left: 8px solid var(--c, var(--bleu));
 }
 .carte:active { background: var(--fond-doux); }
 .date-bloc {
-  background: var(--bleu-pale); color: var(--bleu-fonce); border-radius: 12px;
+  background: var(--cp, var(--bleu-pale)); color: var(--c, var(--bleu-fonce)); border-radius: 12px;
   text-align: center; padding: 6px 4px; line-height: 1.1;
 }
 .date-bloc .j, .date-bloc .n { display: block; }
 .date-bloc .j { font-size: 15px; font-weight: 700; text-transform: capitalize; }
 .date-bloc .n { font-size: 30px; font-weight: 700; }
+.carte .ligne-haut { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
 .carte .heure { font-weight: 700; font-size: 19px; white-space: nowrap; }
+.badge { background: var(--c); color: #fff; font-size: 15px; font-weight: 700; padding: 2px 10px; border-radius: 99px; white-space: nowrap; }
 .carte .qui { font-size: 19px; font-weight: 700; overflow-wrap: anywhere; }
 .carte .sp { font-size: 16px; color: var(--encre-douce); }
-.carte.passe { border-style: dashed; }
+.carte.passe { border-style: dashed; border-left-style: solid; }
 .carte.passe .date-bloc { background: var(--fond-doux); color: var(--encre-douce); }
 
 details.passes { margin-top: 28px; border-top: 2px solid var(--trait); padding-top: 8px; }
@@ -171,3 +176,63 @@ legend { font-size: 20px; font-weight: 700; color: var(--bleu); padding: 0; marg
 .message.visible { opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) { .message { transition: none; } }
 @media (max-width: 360px) { .duo { grid-template-columns: minmax(0,1fr); } .prochain .heure { font-size: 34px; } }
+
+/* Filtre par profil */
+.filtre { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; margin: 16px 0 4px; }
+.filtre button {
+  font: inherit; font-weight: 700; font-size: 17px; min-height: 52px; padding: 4px 8px; border-radius: 12px;
+  border: 2px solid var(--trait); background: #fff; color: var(--encre); cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: 8px; overflow-wrap: anywhere;
+}
+.filtre button[aria-pressed="true"] { background: var(--c, var(--encre)); border-color: var(--c, var(--encre)); color: #fff; }
+.pastille { width: 14px; height: 14px; border-radius: 50%; background: var(--c); flex: none; display: inline-block; }
+.filtre button[aria-pressed="true"] .pastille { background: #fff; }
+
+.lien { appearance: none; background: none; border: 0; font: inherit; font-size: 17px; color: var(--bleu); text-decoration: underline; min-height: 48px; padding: 8px; cursor: pointer; margin-top: 12px; }
+
+/* Choix du profil dans le formulaire */
+.choix-profil { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+.choix-profil legend { grid-column: 1 / -1; font-size: 18px; color: var(--encre); margin-bottom: 6px; }
+.choix-profil label {
+  display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 14px;
+  border: 3px solid var(--trait); border-radius: 14px; font-weight: 700; font-size: 19px; cursor: pointer; overflow-wrap: anywhere;
+}
+.choix-profil input { width: 26px; height: 26px; min-height: 0; margin: 0; accent-color: var(--c); flex: none; }
+.choix-profil label:has(input:checked) { border-color: var(--c); background: var(--cp); color: var(--c); }
+
+/* Écran des profils */
+.intro { font-size: 19px; margin: 0 0 24px; }
+.profil-champ label { display: flex; align-items: center; gap: 10px; }
+.profil-champ input { border-left: 8px solid var(--c); }
+
+/* Fiche */
+.tete-fiche { background: var(--c); color: #fff; border-radius: 20px; padding: 20px 22px 22px; margin-bottom: 8px; }
+.tete-fiche .jour { font-size: 24px; font-weight: 700; margin-top: 14px; }
+.tete-fiche .heure { font-size: 40px; font-weight: 700; line-height: 1.1; margin-top: 4px; }
+.tete-fiche .qui { font-size: 24px; margin-top: 12px; overflow-wrap: anywhere; }
+.tete-fiche .ou { font-size: 18px; opacity: .95; }
+.tete-fiche .motif { font-size: 18px; margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.4); }
+.bloc { border-bottom: 2px solid var(--trait); padding: 20px 0; display: grid; gap: 10px; }
+.bloc h3 { font-size: 20px; color: var(--bleu); display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
+.bloc p { margin: 0; }
+.bloc .aide { font-size: 15px; color: var(--encre-douce); }
+.compte { font-size: 16px; color: var(--encre-douce); font-weight: 700; }
+.texte-libre { white-space: pre-line; overflow-wrap: anywhere; }
+.neant { color: var(--encre-douce); font-style: italic; }
+.coches { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.coches label {
+  display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 8px 14px;
+  border: 2px solid var(--trait); border-radius: 12px; cursor: pointer; font-size: 19px;
+}
+.coches input { width: 30px; height: 30px; min-height: 0; margin: 0; flex: none; accent-color: var(--bleu); }
+.coches label:has(input:checked) { background: var(--fond-doux); }
+.coches input:checked + span { text-decoration: line-through; color: var(--encre-douce); }
+.bloc + .actions { margin-top: 24px; }
+
+/* Fenêtre de confirmation */
+.voile { position: fixed; inset: 0; z-index: 30; background: rgba(10,15,25,.55); display: flex; align-items: flex-end; justify-content: center; padding: 16px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+.boite { background: #fff; border-radius: 20px; padding: 24px 20px 20px; width: 100%; max-width: 480px; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+.boite h2 { font-size: 24px; margin-bottom: 10px; }
+.boite p { margin: 0 0 20px; }
+.btn.danger-plein { background: var(--rouge); border-color: var(--rouge); color: #fff; }
+@media (min-height: 700px) { .voile { align-items: center; } }

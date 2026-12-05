@@ -3,17 +3,47 @@
  *
  * Chaque écran correspond à une « adresse » après le # :
  *   #rdv            liste des rendez-vous (écran d'accueil)
+ *   #fiche-ID       fiche d'un rendez-vous
  *   #nouveau        formulaire d'ajout
  *   #modifier-ID    formulaire de modification
+ *   #profils        prénoms des deux profils
  *   #calendrier     calendrier (étape 3)
  *   #contacts       contacts (étape 4)
  * Le bouton « retour » du téléphone fonctionne donc naturellement.
+ *
+ * Deux profils (p1, p2), chacun avec un prénom et une couleur.
+ * Chaque rendez-vous appartient à un profil (champ profilId).
  */
 (function () {
   'use strict';
 
   var ecran = document.getElementById('ecran');
   var titre = document.getElementById('titre');
+
+  /* ---------- Profils ---------- */
+
+  var COULEURS = { p1: '#1d4f91', p2: '#8a2c5e' };   // bleu, prune : texte blanc lisible sur les deux
+  var PALES = { p1: '#e3ecf7', p2: '#f6e6ef' };
+  var profils = [
+    { id: 'p1', prenom: 'Profil 1' },
+    { id: 'p2', prenom: 'Profil 2' }
+  ];
+  var profilsConfigures = false;
+  var filtre = 'tous';               // 'tous', 'p1' ou 'p2'
+
+  function profil(id) { return profils[id === 'p2' ? 1 : 0]; }
+  function profilDe(r) { return r.profilId === 'p2' ? 'p2' : 'p1'; } // anciens rdv sans profil → p1
+
+  function chargerReglages() {
+    return Promise.all([DB.lire('reglages', 'profils'), DB.lire('reglages', 'filtre')]).then(function (res) {
+      if (res[0] && res[0].liste) { profils = res[0].liste; profilsConfigures = true; }
+      if (res[1] && /^(tous|p1|p2)$/.test(res[1].valeur)) filtre = res[1].valeur;
+    });
+  }
+
+  function badgeProfil(id) {
+    return '<span class="badge" style="--c:' + COULEURS[id] + '">' + echapper(profil(id).prenom) + '</span>';
+  }
 
   /* ---------- Petits outils ---------- */
 
@@ -59,14 +89,17 @@
     if (n === 0) return "Aujourd'hui";
     if (n === 1) return 'Demain';
     if (n === 2) return 'Après-demain';
-    return 'Dans ' + n + ' jours';
+    if (n > 0) return 'Dans ' + n + ' jours';
+    if (n === -1) return 'Hier';
+    return 'Il y a ' + (-n) + ' jours';
   }
 
   function trierParDate(a, b) {
     return (a.date + (a.heure || '99:99')).localeCompare(b.date + (b.heure || '99:99'));
   }
 
-  var dejaNavigue = false; // vrai dès qu'on a changé d'écran dans l'appli
+  var champAFocaliser = null; // champ à sélectionner à l'ouverture du formulaire
+  var dejaNavigue = false;    // vrai dès qu'on a changé d'écran dans l'appli
   var minuteur;
   function message(texte) {
     var m = document.getElementById('message');
@@ -78,6 +111,9 @@
 
   var ICONE_RETOUR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
   var ICONE_PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+  var ICONE_CARTE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0113 0c0 4.8-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg>';
+  var ICONE_CRAYON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>';
+  var ICONE_POUBELLE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/></svg>';
 
   function entete(texte, avecRetour) {
     titre.textContent = texte;
@@ -105,14 +141,52 @@
     });
   }
 
+  /* ---------- Fenêtre de confirmation ---------- */
+
+  var fermerConfirmation = null;
+
+  function confirmer(options) {
+    return new Promise(function (resolve) {
+      var fond = document.createElement('div');
+      fond.className = 'voile';
+      fond.innerHTML =
+        '<div class="boite" role="alertdialog" aria-modal="true" aria-labelledby="boite-titre" aria-describedby="boite-texte">' +
+        '<h2 id="boite-titre">' + echapper(options.titre) + '</h2>' +
+        '<p id="boite-texte">' + echapper(options.texte) + '</p>' +
+        '<div class="actions">' +
+        '<button type="button" class="btn danger-plein large" data-r="oui">' + echapper(options.oui) + '</button>' +
+        '<button type="button" class="btn secondaire large" data-r="non">' + echapper(options.non) + '</button>' +
+        '</div></div>';
+      var avant = document.activeElement;
+      function fermer(reponse) {
+        document.removeEventListener('keydown', clavier);
+        fond.remove();
+        fermerConfirmation = null;
+        if (avant && avant.focus) avant.focus();
+        resolve(reponse);
+      }
+      function clavier(e) { if (e.key === 'Escape') fermer(false); }
+      fond.addEventListener('click', function (e) {
+        if (e.target === fond) fermer(false);
+        var b = e.target.closest('[data-r]');
+        if (b) fermer(b.dataset.r === 'oui');
+      });
+      document.addEventListener('keydown', clavier);
+      document.body.appendChild(fond);
+      fermerConfirmation = function () { fermer(false); };
+      fond.querySelector('[data-r="non"]').focus();   // par prudence : « Non » sélectionné
+    });
+  }
+
   /* ---------- Écran : liste des rendez-vous ---------- */
 
   function carteRdv(r, passe) {
     var d = versDate(r.date);
-    return '<li><button type="button" class="carte' + (passe ? ' passe' : '') + '" data-id="' + echapper(r.id) + '">' +
+    var p = profilDe(r);
+    return '<li><button type="button" class="carte' + (passe ? ' passe' : '') + '" style="--c:' + COULEURS[p] + ';--cp:' + PALES[p] + '" data-id="' + echapper(r.id) + '">' +
       '<span class="date-bloc"><span class="j">' + echapper(fmtJourCourt.format(d).replace('.', '')) + '</span>' +
       '<span class="n">' + d.getDate() + '</span></span>' +
-      '<span><span class="heure">' + echapper(heureLisible(r.heure) || 'Heure à préciser') + '</span>' +
+      '<span><span class="ligne-haut"><span class="heure">' + echapper(heureLisible(r.heure) || 'Heure à préciser') + '</span>' + badgeProfil(p) + '</span>' +
       '<span class="qui" style="display:block">' + echapper(r.medecin) + '</span>' +
       (r.specialite ? '<span class="sp" style="display:block">' + echapper(r.specialite) + '</span>' : '') +
       '</span></button></li>';
@@ -134,14 +208,19 @@
     return html;
   }
 
+  function barreFiltre() {
+    var choix = [{ id: 'tous', nom: 'Tous' }].concat(profils.map(function (p) { return { id: p.id, nom: p.prenom }; }));
+    return '<div class="filtre" role="group" aria-label="Afficher les rendez-vous de">' + choix.map(function (c) {
+      return '<button type="button" data-filtre="' + c.id + '" aria-pressed="' + (filtre === c.id) + '"' +
+        (c.id !== 'tous' ? ' style="--c:' + COULEURS[c.id] + '"' : '') + '>' +
+        (c.id !== 'tous' ? '<span class="pastille" aria-hidden="true"></span>' : '') + echapper(c.nom) + '</button>';
+    }).join('') + '</div>';
+  }
+
   function ecranListe() {
     entete('Mes rendez-vous', false);
     ongletActif('rdv');
     return DB.tout('rdv').then(function (tous) {
-      var jour = aujourdhui();
-      var avenir = tous.filter(function (r) { return r.date >= jour; }).sort(trierParDate);
-      var passes = tous.filter(function (r) { return r.date < jour; }).sort(trierParDate).reverse();
-
       if (!tous.length) {
         ecran.innerHTML =
           '<div class="vide">' +
@@ -153,19 +232,28 @@
           '<p>Ajoutez votre premier rendez-vous médical.</p>' +
           '<button type="button" class="btn large" id="ajouter">' + ICONE_PLUS + 'Ajouter un rendez-vous</button>' +
           '<button type="button" class="btn secondaire large" id="exemples">Essayer avec des exemples</button>' +
+          '<button type="button" class="lien" id="prenoms">Prénoms des profils : ' + echapper(profils[0].prenom) + ' et ' + echapper(profils[1].prenom) + '</button>' +
           '</div>';
         document.getElementById('ajouter').addEventListener('click', function () { location.hash = 'nouveau'; });
         document.getElementById('exemples').addEventListener('click', chargerExemples);
+        document.getElementById('prenoms').addEventListener('click', function () { location.hash = 'profils'; });
         return;
       }
 
-      var html = '<button type="button" class="btn large" id="ajouter">' + ICONE_PLUS + 'Ajouter un rendez-vous</button>';
+      var jour = aujourdhui();
+      var visibles = tous.filter(function (r) { return filtre === 'tous' || profilDe(r) === filtre; });
+      var avenir = visibles.filter(function (r) { return r.date >= jour; }).sort(trierParDate);
+      var passes = visibles.filter(function (r) { return r.date < jour; }).sort(trierParDate).reverse();
+
+      var html = '<button type="button" class="btn large" id="ajouter">' + ICONE_PLUS + 'Ajouter un rendez-vous</button>' + barreFiltre();
 
       if (avenir.length) {
         var p = avenir[0];
+        var pid = profilDe(p);
         html += '<h2 class="mois" style="text-transform:none">Prochain rendez-vous</h2>' +
-          '<button type="button" class="prochain" data-id="' + echapper(p.id) + '">' +
-          '<span class="etiquette">' + echapper(quandRelatif(p.date)) + '</span>' +
+          '<button type="button" class="prochain" style="--c:' + COULEURS[pid] + '" data-id="' + echapper(p.id) + '">' +
+          '<span class="etiquettes"><span class="etiquette">' + echapper(quandRelatif(p.date)) + '</span>' +
+          '<span class="etiquette pour">' + echapper(profil(pid).prenom) + '</span></span>' +
           '<div class="jour">' + echapper(jourComplet(p.date)) + '</div>' +
           '<div class="heure">' + echapper(heureLisible(p.heure) || 'Heure à préciser') + '</div>' +
           '<div class="qui">' + echapper(p.medecin) + (p.specialite ? ' · ' + echapper(p.specialite) : '') + '</div>' +
@@ -175,19 +263,123 @@
           html += '<h2 class="mois" style="text-transform:none;margin-top:8px">Ensuite</h2>' + grouperParMois(avenir.slice(1), false);
         }
       } else {
-        html += '<p class="bientot" style="padding:24px 0">Aucun rendez-vous à venir.</p>';
+        html += '<p class="bientot" style="padding:24px 0">Aucun rendez-vous à venir' +
+          (filtre !== 'tous' ? ' pour ' + echapper(profil(filtre).prenom) : '') + '.</p>';
       }
 
       if (passes.length) {
         html += '<details class="passes"><summary>Rendez-vous passés (' + passes.length + ')</summary>' +
           grouperParMois(passes, true) + '</details>';
       }
+      html += '<p style="text-align:center;margin-top:28px"><button type="button" class="lien" id="prenoms">Modifier les prénoms des profils</button></p>';
 
       ecran.innerHTML = html;
       document.getElementById('ajouter').addEventListener('click', function () { location.hash = 'nouveau'; });
+      document.getElementById('prenoms').addEventListener('click', function () { location.hash = 'profils'; });
+      ecran.querySelectorAll('[data-filtre]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          filtre = b.dataset.filtre;
+          DB.enregistrer('reglages', { id: 'filtre', valeur: filtre });
+          ecranListe();
+        });
+      });
       ecran.querySelectorAll('[data-id]').forEach(function (b) {
-        // Étape 2 : ouvrira la fiche. Pour l'instant : modification.
-        b.addEventListener('click', function () { location.hash = 'modifier-' + b.dataset.id; });
+        b.addEventListener('click', function () { location.hash = 'fiche-' + b.dataset.id; });
+      });
+    });
+  }
+
+  /* ---------- Écran : fiche d'un rendez-vous ---------- */
+
+  function lienItineraire(adresse) {
+    var a = encodeURIComponent(adresse.replace(/\s*\n\s*/g, ', '));
+    var apple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document;
+    return apple ? 'https://maps.apple.com/?daddr=' + a : 'https://www.google.com/maps/dir/?api=1&destination=' + a;
+  }
+
+  function texteOuVide(texte, vide) {
+    return texte ? '<p class="texte-libre">' + echapper(texte) + '</p>' : '<p class="neant">' + echapper(vide) + '</p>';
+  }
+
+  function ecranFiche(id) {
+    entete('Rendez-vous', true);
+    ongletActif('rdv');
+    return DB.lire('rdv', id).then(function (r) {
+      if (!r) { location.replace('#rdv'); return; }
+      var pid = profilDe(r);
+      var passe = r.date < aujourdhui();
+      var docs = r.documents || [];
+
+      function compteDocs() {
+        var n = docs.filter(function (d) { return d.fait; }).length;
+        return n === docs.length ? 'Tout est prêt ✓' : n + ' sur ' + docs.length + ' prêt' + (n > 1 ? 's' : '');
+      }
+
+      ecran.innerHTML =
+        '<section class="tete-fiche" style="--c:' + COULEURS[pid] + '">' +
+          '<span class="etiquettes"><span class="etiquette">' + echapper(quandRelatif(r.date)) + '</span>' +
+          '<span class="etiquette pour">' + echapper(profil(pid).prenom) + '</span></span>' +
+          '<div class="jour">' + echapper(jourComplet(r.date)) + '</div>' +
+          '<div class="heure">' + echapper(heureLisible(r.heure) || 'Heure à préciser') + '</div>' +
+          '<h2 class="qui">' + echapper(r.medecin) + '</h2>' +
+          (r.specialite ? '<div class="ou">' + echapper(r.specialite) + '</div>' : '') +
+          (r.motif ? '<div class="motif">Motif : ' + echapper(r.motif) + '</div>' : '') +
+        '</section>' +
+
+        '<section class="bloc"><h3>Adresse</h3>' +
+          (r.adresse
+            ? '<p class="texte-libre">' + echapper(r.adresse) + '</p>' +
+              '<a class="btn secondaire large" target="_blank" rel="noopener" href="' + echapper(lienItineraire(r.adresse)) + '">' + ICONE_CARTE + 'Itinéraire</a>' +
+              '<p class="aide">Ouvre l\'application de cartes du téléphone.</p>'
+            : '<p class="neant">Aucune adresse notée.</p>') +
+        '</section>' +
+
+        '<section class="bloc"><h3>Documents à apporter' + (docs.length ? ' <span class="compte" id="compte">' + compteDocs() + '</span>' : '') + '</h3>' +
+          (docs.length
+            ? '<ul class="coches">' + docs.map(function (d, i) {
+                return '<li><label><input type="checkbox" data-doc="' + i + '"' + (d.fait ? ' checked' : '') + '><span>' + echapper(d.texte) + '</span></label></li>';
+              }).join('') + '</ul>'
+            : '<p class="neant">Aucun document noté.</p>') +
+        '</section>' +
+
+        '<section class="bloc"><h3>Questions à poser</h3>' + texteOuVide(r.questions, 'Aucune question notée.') + '</section>' +
+
+        '<section class="bloc"><h3>Compte rendu</h3>' +
+          texteOuVide(r.compteRendu, passe ? 'Pas encore de compte rendu.' : 'À remplir après le rendez-vous.') +
+          (!r.compteRendu && passe ? '<button type="button" class="btn secondaire large" id="ecrire-cr">' + ICONE_CRAYON + 'Écrire le compte rendu</button>' : '') +
+        '</section>' +
+
+        '<div class="actions">' +
+          '<button type="button" class="btn large" id="modifier">' + ICONE_CRAYON + 'Modifier</button>' +
+          '<button type="button" class="btn danger large" id="supprimer">' + ICONE_POUBELLE + 'Supprimer</button>' +
+        '</div>';
+
+      ecran.querySelectorAll('[data-doc]').forEach(function (c) {
+        c.addEventListener('change', function () {
+          docs[+c.dataset.doc].fait = c.checked;
+          r.documents = docs;
+          r.modifieLe = new Date().toISOString();
+          DB.enregistrer('rdv', r).then(function () {
+            document.getElementById('compte').textContent = compteDocs();
+          }).catch(function () { message("Désolé, l'enregistrement a échoué."); });
+        });
+      });
+      document.getElementById('modifier').addEventListener('click', function () { location.hash = 'modifier-' + r.id; });
+      var cr = document.getElementById('ecrire-cr');
+      if (cr) cr.addEventListener('click', function () { champAFocaliser = 'compteRendu'; location.hash = 'modifier-' + r.id; });
+      document.getElementById('supprimer').addEventListener('click', function () {
+        confirmer({
+          titre: 'Supprimer ce rendez-vous ?',
+          texte: r.medecin + ', ' + jourComplet(r.date) + (r.heure ? ' à ' + heureLisible(r.heure) : '') + '. Cette suppression est définitive.',
+          oui: 'Oui, supprimer',
+          non: 'Non, garder'
+        }).then(function (oui) {
+          if (!oui) return;
+          DB.supprimer('rdv', r.id).then(function () {
+            message('Rendez-vous supprimé');
+            location.replace('#rdv');
+          });
+        });
       });
     });
   }
@@ -200,11 +392,18 @@
     var charge = id ? DB.lire('rdv', id) : Promise.resolve(null);
     return charge.then(function (r) {
       if (id && !r) { location.replace('#rdv'); return; }
-      r = r || { date: '', heure: '', medecin: '', specialite: '', adresse: '', motif: '', documents: [], questions: '', compteRendu: '' };
+      r = r || { profilId: filtre === 'p2' ? 'p2' : 'p1', date: '', heure: '', medecin: '', specialite: '', adresse: '', motif: '', documents: [], questions: '', compteRendu: '' };
+      var pid = profilDe(r);
       var docsTexte = (r.documents || []).map(function (d) { return d.texte; }).join('\n');
 
       ecran.innerHTML =
         '<form id="form" novalidate>' +
+        '<fieldset class="choix-profil"><legend>Pour qui ?</legend>' +
+          profils.map(function (p) {
+            return '<label style="--c:' + COULEURS[p.id] + ';--cp:' + PALES[p.id] + '"><input type="radio" name="profilId" value="' + p.id + '"' + (pid === p.id ? ' checked' : '') + '>' +
+              '<span>' + echapper(p.prenom) + '</span></label>';
+          }).join('') +
+        '</fieldset>' +
         '<div class="duo">' +
           '<div class="champ" id="c-date"><label for="date">Date</label>' +
           '<input type="date" id="date" name="date" required value="' + echapper(r.date) + '"></div>' +
@@ -240,7 +439,13 @@
         e.preventDefault();
         enregistrerFormulaire(id, r);
       });
-      if (!id) document.getElementById('date').focus();
+      if (champAFocaliser) {
+        var c = document.getElementById(champAFocaliser);
+        champAFocaliser = null;
+        if (c) { c.scrollIntoView({ block: 'center' }); c.focus(); }
+      } else if (!id) {
+        document.getElementById('date').focus();
+      }
     });
   }
 
@@ -273,6 +478,7 @@
     var maintenant = new Date().toISOString();
     var rdv = {
       id: id || DB.nouvelId(),
+      profilId: f.elements.profilId.value === 'p2' ? 'p2' : 'p1',
       date: v('date'),
       heure: v('heure'),
       medecin: v('medecin'),
@@ -287,10 +493,48 @@
     };
     DB.enregistrer('rdv', rdv).then(function () {
       message(id ? 'Rendez-vous modifié' : 'Rendez-vous ajouté');
-      location.hash = 'rdv';
+      if (id && dejaNavigue) history.back();          // retour à la fiche
+      else if (id) location.replace('#fiche-' + id);
+      else location.hash = 'rdv';
     }).catch(function () {
       message("Désolé, l'enregistrement a échoué.");
     });
+  }
+
+  /* ---------- Écran : prénoms des profils ---------- */
+
+  function ecranProfils(accueil) {
+    entete(accueil ? 'Bienvenue' : 'Profils', !accueil);
+    ongletActif('rdv');
+    ecran.innerHTML =
+      (accueil ? '<p class="intro">Cette application peut suivre les rendez-vous de <strong>deux personnes</strong>. ' +
+        'Indiquez leurs prénoms. Vous pourrez les changer plus tard.</p>' : '') +
+      '<form id="form-profils" novalidate>' +
+      profils.map(function (p, i) {
+        return '<div class="champ profil-champ" style="--c:' + COULEURS[p.id] + '">' +
+          '<label for="prenom-' + p.id + '"><span class="pastille" aria-hidden="true"></span>Prénom du profil ' + (i + 1) + '</label>' +
+          '<input type="text" id="prenom-' + p.id + '" maxlength="20" autocomplete="off" placeholder="' + (i ? 'Ex. : Marie' : 'Ex. : Jean') + '" value="' +
+          echapper(profilsConfigures ? p.prenom : '') + '"></div>';
+      }).join('') +
+      '<div class="actions"><button type="submit" class="btn large">' + (accueil ? 'Commencer' : 'Enregistrer') + '</button>' +
+      (accueil ? '' : '<button type="button" class="btn secondaire large" id="annuler">Annuler</button>') + '</div>' +
+      '</form>';
+    var annuler = document.getElementById('annuler');
+    if (annuler) annuler.addEventListener('click', retour);
+    document.getElementById('form-profils').addEventListener('submit', function (e) {
+      e.preventDefault();
+      profils = profils.map(function (p, i) {
+        var val = document.getElementById('prenom-' + p.id).value.trim();
+        return { id: p.id, prenom: val || 'Profil ' + (i + 1) };
+      });
+      profilsConfigures = true;
+      DB.enregistrer('reglages', { id: 'profils', liste: profils }).then(function () {
+        message('Prénoms enregistrés');
+        if (accueil) router();
+        else retour();
+      });
+    });
+    return Promise.resolve();
   }
 
   /* ---------- Exemples fictifs (pour essayer) ---------- */
@@ -298,17 +542,18 @@
   function chargerExemples() {
     var j = aujourdhui();
     var exemples = [
-      { date: decaler(j, 3), heure: '10:30', medecin: 'Dr Sophie Lambert', specialite: 'Médecin généraliste', adresse: '12 rue des Tilleuls, 69003 Lyon', motif: 'Renouvellement d\'ordonnance', documents: ['Carte Vitale', 'Ordonnance en cours'], questions: 'Vaccin contre la grippe cette année ?' },
-      { date: decaler(j, 12), heure: '14:15', medecin: 'Dr Karim Benali', specialite: 'Ophtalmologue', adresse: 'Clinique du Parc, 155 boulevard Stalingrad, 69006 Lyon', motif: 'Contrôle de la vue', documents: ['Carte Vitale', 'Lunettes actuelles', 'Carte de mutuelle'], questions: '' },
-      { date: decaler(j, 26), heure: '09:00', medecin: 'Cabinet dentaire Morel', specialite: 'Dentiste', adresse: '4 place Bellecour, 69002 Lyon', motif: 'Détartrage', documents: ['Carte Vitale'], questions: '' },
-      { date: decaler(j, 47), heure: '', medecin: 'Laboratoire Bioanalyse', specialite: 'Laboratoire d\'analyses', adresse: '30 avenue Jean Jaurès, 69007 Lyon', motif: 'Prise de sang à jeun', documents: ['Ordonnance du Dr Lambert'], questions: '' },
-      { date: decaler(j, -18), heure: '11:00', medecin: 'Dr Anne Rousseau', specialite: 'Cardiologue', adresse: 'Hôpital Saint-Joseph, 20 quai Claude Bernard, 69007 Lyon', motif: 'Bilan annuel', documents: ['Électrocardiogramme 2025'], questions: 'Faut-il continuer le traitement ?', compteRendu: 'Tension correcte. Continuer le traitement. Revoir dans un an.' },
-      { date: decaler(j, -64), heure: '16:45', medecin: 'Marc Dubois', specialite: 'Kinésithérapeute', adresse: '8 rue Paul Bert, 69003 Lyon', motif: 'Séance genou', documents: [], questions: '' }
+      { p: 'p1', date: decaler(j, 3), heure: '10:30', medecin: 'Dr Sophie Lambert', specialite: 'Médecin généraliste', adresse: '12 rue des Tilleuls, 69003 Lyon', motif: 'Renouvellement d\'ordonnance', documents: ['Carte Vitale', 'Ordonnance en cours'], questions: 'Vaccin contre la grippe cette année ?\nDouleur à l\'épaule droite depuis un mois' },
+      { p: 'p2', date: decaler(j, 6), heure: '15:00', medecin: 'Dr Claire Fontaine', specialite: 'Dermatologue', adresse: '7 rue Garibaldi, 69006 Lyon', motif: 'Contrôle des grains de beauté', documents: ['Carte Vitale', 'Carte de mutuelle'], questions: '' },
+      { p: 'p1', date: decaler(j, 12), heure: '14:15', medecin: 'Dr Karim Benali', specialite: 'Ophtalmologue', adresse: 'Clinique du Parc, 155 boulevard Stalingrad, 69006 Lyon', motif: 'Contrôle de la vue', documents: ['Carte Vitale', 'Lunettes actuelles', 'Carte de mutuelle'], questions: '' },
+      { p: 'p2', date: decaler(j, 26), heure: '09:00', medecin: 'Cabinet dentaire Morel', specialite: 'Dentiste', adresse: '4 place Bellecour, 69002 Lyon', motif: 'Détartrage', documents: ['Carte Vitale'], questions: '' },
+      { p: 'p1', date: decaler(j, 47), heure: '', medecin: 'Laboratoire Bioanalyse', specialite: 'Laboratoire d\'analyses', adresse: '30 avenue Jean Jaurès, 69007 Lyon', motif: 'Prise de sang à jeun', documents: ['Ordonnance du Dr Lambert'], questions: '' },
+      { p: 'p1', date: decaler(j, -18), heure: '11:00', medecin: 'Dr Anne Rousseau', specialite: 'Cardiologue', adresse: 'Hôpital Saint-Joseph, 20 quai Claude Bernard, 69007 Lyon', motif: 'Bilan annuel', documents: ['Électrocardiogramme 2025'], questions: 'Faut-il continuer le traitement ?', compteRendu: 'Tension correcte. Continuer le traitement. Revoir dans un an.' },
+      { p: 'p2', date: decaler(j, -64), heure: '16:45', medecin: 'Marc Dubois', specialite: 'Kinésithérapeute', adresse: '8 rue Paul Bert, 69003 Lyon', motif: 'Séance genou', documents: [], questions: '' }
     ];
     var maintenant = new Date().toISOString();
     Promise.all(exemples.map(function (e, i) {
       return DB.enregistrer('rdv', {
-        id: 'exemple' + i + DB.nouvelId(), date: e.date, heure: e.heure, medecin: e.medecin, specialite: e.specialite,
+        id: 'exemple' + i + DB.nouvelId(), profilId: e.p, date: e.date, heure: e.heure, medecin: e.medecin, specialite: e.specialite,
         adresse: e.adresse, motif: e.motif,
         documents: e.documents.map(function (t) { return { texte: t, fait: false }; }),
         questions: e.questions, compteRendu: e.compteRendu || '', creeLe: maintenant, modifieLe: maintenant
@@ -331,10 +576,14 @@
   /* ---------- Aiguillage entre écrans ---------- */
 
   function router() {
+    if (fermerConfirmation) fermerConfirmation();
     var h = location.hash.replace('#', '') || 'rdv';
     var rendu;
-    if (h === 'nouveau') rendu = ecranFormulaire(null);
+    if (!profilsConfigures) rendu = ecranProfils(true);
+    else if (h === 'nouveau') rendu = ecranFormulaire(null);
+    else if (h.indexOf('fiche-') === 0) rendu = ecranFiche(h.slice(6));
     else if (h.indexOf('modifier-') === 0) rendu = ecranFormulaire(h.slice(9));
+    else if (h === 'profils') rendu = ecranProfils(false);
     else if (h === 'calendrier') rendu = ecranBientot('Calendrier', 'Cet écran arrivera à l\'étape 3.');
     else if (h === 'contacts') rendu = ecranBientot('Contacts', 'Cet écran arrivera à l\'étape 4.');
     else rendu = ecranListe();
@@ -351,6 +600,6 @@
     if (!persistant) document.getElementById('avertissement').hidden = false;
     // Demande au navigateur de ne pas effacer les données de lui-même.
     if (persistant && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
-    router();
-  });
+    return chargerReglages();
+  }).then(router);
 })();

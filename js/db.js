@@ -2,9 +2,10 @@
  * Stockage des données sur le téléphone (IndexedDB).
  * Rien n'est envoyé sur Internet.
  *
- * Deux « tiroirs » (object stores) :
+ * Trois « tiroirs » (object stores) :
  *   - rdv      : les rendez-vous
  *   - contacts : les médecins et professionnels (étape 4)
+ *   - reglages : les 2 profils (prénom, couleur) et le filtre choisi
  *
  * Si le navigateur refuse IndexedDB (navigation privée, aperçu...),
  * on garde les données en mémoire et on affiche un avertissement.
@@ -13,10 +14,10 @@
   'use strict';
 
   var NOM_BASE = 'mes-rdv-sante';
-  var VERSION = 1;
-  var TIROIRS = ['rdv', 'contacts'];
+  var VERSION = 2; // 2 : ajout du tiroir « reglages » (profils)
+  var TIROIRS = ['rdv', 'contacts', 'reglages'];
 
-  var memoire = { rdv: {}, contacts: {} };
+  var memoire = { rdv: {}, contacts: {}, reglages: {} };
   var basePromesse = null;
   var enMemoire = false;
 

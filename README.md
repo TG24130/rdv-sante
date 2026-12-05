@@ -4,12 +4,15 @@ Application personnelle (PWA) pour noter ses rendez-vous médicaux.
 HTML, CSS et JavaScript, sans serveur ni compte : tout reste sur le téléphone
 (IndexedDB, base `mes-rdv-sante`).
 
+Pour l'essayer sur ordinateur : `python3 -m http.server` dans ce dossier,
+puis ouvrir http://localhost:8000.
+
 ## Avancement
 
 1. [x] Ajout et liste des rendez-vous
-2. [ ] Fiche
+2. [x] Fiche + 2 profils (liste commune en couleur, filtre Tous / prénom)
 3. [ ] Calendrier
-4. [ ] Contacts
+4. [ ] Contacts (séparés par profil)
 5. [ ] Rappels (.ics) et sauvegarde
 6. [ ] Installation sur le téléphone (hors connexion)
 
