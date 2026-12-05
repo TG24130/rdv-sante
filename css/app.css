@@ -268,3 +268,15 @@ legend { font-size: 20px; font-weight: 700; color: var(--bleu); padding: 0; marg
 .detail-jour h2 { font-size: 21px; }
 .detail-jour .neant { margin: 0; }
 @media (max-width: 360px) { .case .rond { width: 36px; height: 36px; font-size: 16px; } .nav-mois h2 { font-size: 21px; } }
+
+/* Contacts */
+.titre-carnet { display: flex; align-items: center; gap: 10px; text-transform: none; color: var(--c); }
+.contact { background: #fff; border: 2px solid var(--trait); border-left: 8px solid var(--c); border-radius: var(--rayon); padding: 16px; display: grid; gap: 12px; }
+.contact-tete { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.contact h3 { font-size: 21px; overflow-wrap: anywhere; }
+.contact .sp { color: var(--encre-douce); font-size: 17px; }
+.contact p { margin: 0; }
+.contact-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.btn.appeler { background: #17663a; border-color: #17663a; font-size: 20px; }  /* vert « décrocher » */
+select { appearance: none; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 9l6 6 6-6' fill='none' stroke='%23141a22' stroke-width='2.6'/%3E%3C/svg%3E") no-repeat right 12px center / 24px; padding-right: 44px; }
+select:disabled { color: var(--encre-douce); background-color: var(--fond-doux); }

@@ -8,7 +8,8 @@
  *   #modifier-ID    formulaire de modification
  *   #profils        prénoms des deux profils
  *   #calendrier     calendrier du mois
- *   #contacts       contacts (étape 4)
+ *   #contacts       carnet de contacts (un par profil)
+ *   #contact-nouveau / #contact-ID   ajout / modification d'un contact
  * Le bouton « retour » du téléphone fonctionne donc naturellement.
  *
  * Deux profils (p1, p2), chacun avec un prénom et une couleur.
@@ -405,6 +406,130 @@
     });
   }
 
+  /* ---------- Contacts (un carnet par profil) ---------- */
+
+  var ICONE_TEL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/></svg>';
+
+  // Numéro utilisable dans un lien « tel: » (on garde chiffres et +).
+  function numeroAppel(tel) { return String(tel || '').replace(/[^\d+]/g, ''); }
+
+  function trierParNom(a, b) { return a.nom.localeCompare(b.nom, 'fr', { sensitivity: 'base' }); }
+
+  // Retrouve le contact lié à un rendez-vous : par son identifiant, sinon par le même nom dans le même profil.
+  function contactDuRdv(r, contacts) {
+    var pid = profilDe(r);
+    return contacts.filter(function (c) { return c.id === r.contactId; })[0] ||
+      contacts.filter(function (c) {
+        return profilDe(c) === pid && c.nom.trim().toLowerCase() === String(r.medecin || '').trim().toLowerCase();
+      })[0] || null;
+  }
+
+  function boutonAppeler(c) {
+    if (!c.telephone || !numeroAppel(c.telephone)) return '';
+    return '<a class="btn large appeler" href="tel:' + echapper(numeroAppel(c.telephone)) + '">' + ICONE_TEL + 'Appeler ' + echapper(c.telephone) + '</a>';
+  }
+
+  function carteContact(c) {
+    var pid = profilDe(c);
+    return '<li class="contact" style="--c:' + COULEURS[pid] + '">' +
+      '<div class="contact-tete"><div><h3>' + echapper(c.nom) + '</h3>' +
+      (c.specialite ? '<div class="sp">' + echapper(c.specialite) + '</div>' : '') + '</div>' + badgeProfil(pid) + '</div>' +
+      (c.adresse ? '<p class="texte-libre">' + echapper(c.adresse) + '</p>' : '') +
+      (c.telephone ? boutonAppeler(c) : '<p class="neant">Pas de numéro noté.</p>') +
+      '<div class="contact-actions">' +
+        (c.adresse ? '<a class="btn secondaire" target="_blank" rel="noopener" href="' + echapper(lienItineraire(c.adresse)) + '">' + ICONE_CARTE + 'Itinéraire</a>' : '') +
+        '<button type="button" class="btn secondaire" data-modifier="' + echapper(c.id) + '">' + ICONE_CRAYON + 'Modifier</button>' +
+      '</div></li>';
+  }
+
+  function ecranContacts() {
+    entete('Contacts', false);
+    ongletActif('contacts');
+    return DB.tout('contacts').then(function (tous) {
+      var html = '<button type="button" class="btn large" id="ajouter-contact">' + ICONE_PLUS + 'Ajouter un contact</button>' + barreFiltre();
+      var groupes = filtre === 'tous' ? profils : [profil(filtre)];
+      groupes.forEach(function (p) {
+        var liste = tous.filter(function (c) { return profilDe(c) === p.id; }).sort(trierParNom);
+        html += '<h2 class="mois titre-carnet" style="--c:' + COULEURS[p.id] + '"><span class="pastille" aria-hidden="true"></span>Contacts de ' + echapper(p.prenom) +
+          ' <span class="compte">(' + liste.length + ')</span></h2>';
+        html += liste.length
+          ? '<ul class="liste">' + liste.map(carteContact).join('') + '</ul>'
+          : '<p class="neant">Aucun contact pour ' + echapper(p.prenom) + '.</p>';
+      });
+      ecran.innerHTML = html;
+      document.getElementById('ajouter-contact').addEventListener('click', function () { location.hash = 'contact-nouveau'; });
+      ecran.querySelectorAll('[data-filtre]').forEach(function (b) {
+        b.addEventListener('click', function () { choisirFiltre(b.dataset.filtre, ecranContacts); });
+      });
+      ecran.querySelectorAll('[data-modifier]').forEach(function (b) {
+        b.addEventListener('click', function () { location.hash = 'contact-' + b.dataset.modifier; });
+      });
+    });
+  }
+
+  function ecranFormulaireContact(id) {
+    entete(id ? 'Modifier le contact' : 'Nouveau contact', true);
+    ongletActif('contacts');
+    return (id ? DB.lire('contacts', id) : Promise.resolve(null)).then(function (c) {
+      if (id && !c) { location.replace('#contacts'); return; }
+      c = c || { profilId: filtre === 'p2' ? 'p2' : 'p1', nom: '', specialite: '', telephone: '', adresse: '' };
+      var pid = profilDe(c);
+      ecran.innerHTML =
+        '<form id="form" novalidate>' +
+        choixProfil(pid, 'Contact de') +
+        '<div class="champ" id="c-nom"><label for="nom">Nom</label>' +
+          '<input type="text" id="nom" name="nom" required autocomplete="off" placeholder="Ex. : Dr Martin" value="' + echapper(c.nom) + '"></div>' +
+        champSpecialite(c.specialite) +
+        '<div class="champ" id="c-telephone"><label for="telephone">Téléphone</label>' +
+          '<input type="tel" id="telephone" name="telephone" inputmode="tel" autocomplete="off" placeholder="Ex. : 04 78 00 00 00" value="' + echapper(c.telephone) + '"></div>' +
+        '<div class="champ"><label for="adresse">Adresse</label>' +
+          '<textarea id="adresse" name="adresse" rows="2" style="min-height:80px" placeholder="Numéro, rue, ville">' + echapper(c.adresse) + '</textarea></div>' +
+        '<div class="actions">' +
+          '<button type="submit" class="btn large">Enregistrer</button>' +
+          '<button type="button" class="btn secondaire large" id="annuler">Annuler</button>' +
+          (id ? '<button type="button" class="btn danger large" id="supprimer">' + ICONE_POUBELLE + 'Supprimer ce contact</button>' : '') +
+        '</div></form>';
+
+      document.getElementById('annuler').addEventListener('click', retour);
+      if (!id) document.getElementById('nom').focus();
+      document.getElementById('form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var f = e.target;
+        f.querySelectorAll('.erreur').forEach(function (x) { x.remove(); });
+        f.querySelectorAll('.invalide').forEach(function (x) { x.classList.remove('invalide'); });
+        var v = function (nom) { return f.elements[nom].value.trim(); };
+        var ok = true;
+        if (!v('nom')) { signalerErreur('nom', 'Indiquez le nom.'); ok = false; }
+        if (v('telephone') && numeroAppel(v('telephone')).replace('+', '').length < 4) { signalerErreur('telephone', 'Ce numéro semble incomplet.'); ok = false; }
+        if (!ok) { f.querySelector('.invalide input').focus(); return; }
+        var maintenant = new Date().toISOString();
+        DB.enregistrer('contacts', {
+          id: id || DB.nouvelId(),
+          profilId: f.elements.profilId.value === 'p2' ? 'p2' : 'p1',
+          nom: v('nom'), specialite: v('specialite'), telephone: v('telephone'), adresse: v('adresse'),
+          creeLe: c.creeLe || maintenant, modifieLe: maintenant
+        }).then(function () {
+          message(id ? 'Contact modifié' : 'Contact ajouté');
+          if (dejaNavigue) history.back(); else location.replace('#contacts');
+        }).catch(function () { message("Désolé, l'enregistrement a échoué."); });
+      });
+      var sup = document.getElementById('supprimer');
+      if (sup) sup.addEventListener('click', function () {
+        confirmer({
+          titre: 'Supprimer ce contact ?',
+          texte: c.nom + (c.specialite ? ', ' + c.specialite : '') + '. Les rendez-vous déjà notés ne seront pas effacés.',
+          oui: 'Oui, supprimer', non: 'Non, garder'
+        }).then(function (oui) {
+          if (!oui) return;
+          DB.supprimer('contacts', c.id).then(function () {
+            message('Contact supprimé');
+            location.replace('#contacts');
+          });
+        });
+      });
+    });
+  }
+
   /* ---------- Écran : fiche d'un rendez-vous ---------- */
 
   function lienItineraire(adresse) {
@@ -420,8 +545,10 @@
   function ecranFiche(id) {
     entete('Rendez-vous', true);
     ongletActif('rdv');
-    return DB.lire('rdv', id).then(function (r) {
+    return Promise.all([DB.lire('rdv', id), DB.tout('contacts')]).then(function (res) {
+      var r = res[0];
       if (!r) { location.replace('#rdv'); return; }
+      var contact = contactDuRdv(r, res[1]);
       var pid = profilDe(r);
       var passe = r.date < aujourdhui();
       var docs = r.documents || [];
@@ -442,6 +569,7 @@
           (r.motif ? '<div class="motif">Motif : ' + echapper(r.motif) + '</div>' : '') +
         '</section>' +
 
+        (contact && numeroAppel(contact.telephone) ? '<section class="bloc"><h3>Téléphone</h3>' + boutonAppeler(contact) + '</section>' : '') +
         '<section class="bloc"><h3>Adresse</h3>' +
           (r.adresse
             ? '<p class="texte-libre">' + echapper(r.adresse) + '</p>' +
@@ -502,11 +630,29 @@
 
   /* ---------- Écran : formulaire d'ajout / modification ---------- */
 
+  var SPECIALITES = ['Médecin généraliste', 'Cardiologue', 'Ophtalmologue', 'Dentiste', 'Dermatologue', 'Kinésithérapeute',
+    'Laboratoire d\'analyses', 'Radiologie', 'Rhumatologue', 'ORL', 'Pharmacie', 'Infirmier', 'Pédicure-podologue', 'Hôpital'];
+
+  function choixProfil(pid, legende) {
+    return '<fieldset class="choix-profil"><legend>' + echapper(legende) + '</legend>' +
+      profils.map(function (p) {
+        return '<label style="--c:' + COULEURS[p.id] + ';--cp:' + PALES[p.id] + '"><input type="radio" name="profilId" value="' + p.id + '"' + (pid === p.id ? ' checked' : '') + '>' +
+          '<span>' + echapper(p.prenom) + '</span></label>';
+      }).join('') + '</fieldset>';
+  }
+
+  function champSpecialite(valeur) {
+    return '<div class="champ"><label for="specialite">Spécialité</label>' +
+      '<input type="text" id="specialite" name="specialite" list="specialites" autocomplete="off" placeholder="Ex. : Cardiologue" value="' + echapper(valeur) + '">' +
+      '<datalist id="specialites">' + SPECIALITES.map(function (x) { return '<option value="' + echapper(x) + '">'; }).join('') + '</datalist></div>';
+  }
+
   function ecranFormulaire(id) {
     entete(id ? 'Modifier' : 'Nouveau rendez-vous', true);
     ongletActif('rdv');
     var charge = id ? DB.lire('rdv', id) : Promise.resolve(null);
-    return charge.then(function (r) {
+    return Promise.all([charge, DB.tout('contacts')]).then(function (res) {
+      var r = res[0], contacts = res[1].sort(trierParNom);
       if (id && !r) { location.replace('#rdv'); return; }
       r = r || { profilId: filtre === 'p2' ? 'p2' : 'p1', date: '', heure: '', medecin: '', specialite: '', adresse: '', motif: '', documents: [], questions: '', compteRendu: '' };
       if (!id && dateAPreremplir) { r.date = dateAPreremplir; }
@@ -516,12 +662,12 @@
 
       ecran.innerHTML =
         '<form id="form" novalidate>' +
-        '<fieldset class="choix-profil"><legend>Pour qui ?</legend>' +
-          profils.map(function (p) {
-            return '<label style="--c:' + COULEURS[p.id] + ';--cp:' + PALES[p.id] + '"><input type="radio" name="profilId" value="' + p.id + '"' + (pid === p.id ? ' checked' : '') + '>' +
-              '<span>' + echapper(p.prenom) + '</span></label>';
-          }).join('') +
-        '</fieldset>' +
+        choixProfil(pid, 'Pour qui ?') +
+        (contacts.length
+          ? '<div class="champ"><label for="choix-contact">Remplir depuis mes contacts</label>' +
+            '<select id="choix-contact"></select>' +
+            '<input type="hidden" name="contactId" value="' + echapper(r.contactId || '') + '"></div>'
+          : '<input type="hidden" name="contactId" value="">') +
         '<div class="duo">' +
           '<div class="champ" id="c-date"><label for="date">Date</label>' +
           '<input type="date" id="date" name="date" required value="' + echapper(r.date) + '"></div>' +
@@ -530,10 +676,7 @@
         '</div>' +
         '<div class="champ" id="c-medecin"><label for="medecin">Médecin ou professionnel</label>' +
           '<input type="text" id="medecin" name="medecin" required autocomplete="off" placeholder="Ex. : Dr Martin" value="' + echapper(r.medecin) + '"></div>' +
-        '<div class="champ"><label for="specialite">Spécialité</label>' +
-          '<input type="text" id="specialite" name="specialite" list="specialites" autocomplete="off" placeholder="Ex. : Cardiologue" value="' + echapper(r.specialite) + '">' +
-          '<datalist id="specialites">' + ['Médecin généraliste', 'Cardiologue', 'Ophtalmologue', 'Dentiste', 'Dermatologue', 'Kinésithérapeute', 'Laboratoire d\'analyses', 'Radiologie', 'Rhumatologue', 'ORL', 'Pharmacie']
-            .map(function (s) { return '<option value="' + echapper(s) + '">'; }).join('') + '</datalist></div>' +
+        champSpecialite(r.specialite) +
         '<div class="champ"><label for="adresse">Adresse</label>' +
           '<textarea id="adresse" name="adresse" rows="2" style="min-height:80px" placeholder="Numéro, rue, ville">' + echapper(r.adresse) + '</textarea></div>' +
         '<div class="champ"><label for="motif">Motif</label>' +
@@ -557,6 +700,36 @@
         e.preventDefault();
         enregistrerFormulaire(id, r);
       });
+
+      // Liste « Remplir depuis mes contacts » : seulement les contacts du profil choisi.
+      var choix = document.getElementById('choix-contact');
+      var f = document.getElementById('form');
+      function remplirChoix() {
+        var p = f.elements.profilId.value;
+        var siens = contacts.filter(function (c) { return profilDe(c) === p; });
+        choix.innerHTML = '<option value="">' + (siens.length ? '— Choisir un contact —' : '(aucun contact pour ' + echapper(profil(p).prenom) + ')') + '</option>' +
+          siens.map(function (c) {
+            return '<option value="' + echapper(c.id) + '"' + (c.id === f.elements.contactId.value ? ' selected' : '') + '>' +
+              echapper(c.nom + (c.specialite ? ' — ' + c.specialite : '')) + '</option>';
+          }).join('');
+        choix.disabled = !siens.length;
+      }
+      if (choix) {
+        remplirChoix();
+        f.querySelectorAll('input[name=profilId]').forEach(function (x) {
+          x.addEventListener('change', function () { f.elements.contactId.value = ''; remplirChoix(); });
+        });
+        choix.addEventListener('change', function () {
+          var c = contacts.filter(function (x) { return x.id === choix.value; })[0];
+          f.elements.contactId.value = c ? c.id : '';
+          if (!c) return;
+          f.elements.medecin.value = c.nom;
+          f.elements.specialite.value = c.specialite || '';
+          f.elements.adresse.value = c.adresse || '';
+          message('Rempli avec ' + c.nom);
+        });
+        f.elements.medecin.addEventListener('input', function () { f.elements.contactId.value = ''; choix.value = ''; });
+      }
       if (champAFocaliser) {
         var c = document.getElementById(champAFocaliser);
         champAFocaliser = null;
@@ -597,6 +770,7 @@
     var rdv = {
       id: id || DB.nouvelId(),
       profilId: f.elements.profilId.value === 'p2' ? 'p2' : 'p1',
+      contactId: f.elements.contactId.value || '',
       date: v('date'),
       heure: v('heure'),
       medecin: v('medecin'),
@@ -677,19 +851,22 @@
         documents: e.documents.map(function (t) { return { texte: t, fait: false }; }),
         questions: e.questions, compteRendu: e.compteRendu || '', creeLe: maintenant, modifieLe: maintenant
       });
-    })).then(function () {
+    }).concat([
+      { p: 'p1', nom: 'Dr Sophie Lambert', specialite: 'Médecin généraliste', telephone: '04 78 00 00 01', adresse: '12 rue des Tilleuls, 69003 Lyon' },
+      { p: 'p1', nom: 'Dr Karim Benali', specialite: 'Ophtalmologue', telephone: '04 78 00 00 02', adresse: 'Clinique du Parc, 155 boulevard Stalingrad, 69006 Lyon' },
+      { p: 'p1', nom: 'Pharmacie des Tilleuls', specialite: 'Pharmacie', telephone: '04 78 00 00 03', adresse: '14 rue des Tilleuls, 69003 Lyon' },
+      { p: 'p2', nom: 'Dr Sophie Lambert', specialite: 'Médecin généraliste', telephone: '04 78 00 00 01', adresse: '12 rue des Tilleuls, 69003 Lyon' },
+      { p: 'p2', nom: 'Dr Claire Fontaine', specialite: 'Dermatologue', telephone: '04 78 00 00 04', adresse: '7 rue Garibaldi, 69006 Lyon' },
+      { p: 'p2', nom: 'Cabinet dentaire Morel', specialite: 'Dentiste', telephone: '', adresse: '4 place Bellecour, 69002 Lyon' }
+    ].map(function (c, i) {
+      return DB.enregistrer('contacts', {
+        id: 'exemple-contact' + i + DB.nouvelId(), profilId: c.p, nom: c.nom, specialite: c.specialite,
+        telephone: c.telephone, adresse: c.adresse, creeLe: maintenant, modifieLe: maintenant
+      });
+    }))).then(function () {
       message('Exemples ajoutés');
       router();
     });
-  }
-
-  /* ---------- Écrans à venir ---------- */
-
-  function ecranBientot(nom, texte) {
-    entete(nom, false);
-    ongletActif(nom.toLowerCase());
-    ecran.innerHTML = '<div class="bientot"><h2>' + echapper(nom) + '</h2><p>' + echapper(texte) + '</p></div>';
-    return Promise.resolve();
   }
 
   /* ---------- Aiguillage entre écrans ---------- */
@@ -704,7 +881,9 @@
     else if (h.indexOf('modifier-') === 0) rendu = ecranFormulaire(h.slice(9));
     else if (h === 'profils') rendu = ecranProfils(false);
     else if (h === 'calendrier') rendu = ecranCalendrier();
-    else if (h === 'contacts') rendu = ecranBientot('Contacts', 'Cet écran arrivera à l\'étape 4.');
+    else if (h === 'contacts') rendu = ecranContacts();
+    else if (h === 'contact-nouveau') rendu = ecranFormulaireContact(null);
+    else if (h.indexOf('contact-') === 0) rendu = ecranFormulaireContact(h.slice(8));
     else rendu = ecranListe();
     window.scrollTo(0, 0);
     return rendu;
