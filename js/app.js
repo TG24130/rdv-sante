@@ -7,7 +7,7 @@
  *   #nouveau        formulaire d'ajout
  *   #modifier-ID    formulaire de modification
  *   #profils        prénoms des deux profils
- *   #calendrier     calendrier (étape 3)
+ *   #calendrier     calendrier du mois
  *   #contacts       contacts (étape 4)
  * Le bouton « retour » du téléphone fonctionne donc naturellement.
  *
@@ -98,6 +98,7 @@
     return (a.date + (a.heure || '99:99')).localeCompare(b.date + (b.heure || '99:99'));
   }
 
+  var dateAPreremplir = null; // date proposée quand on ajoute depuis le calendrier
   var champAFocaliser = null; // champ à sélectionner à l'ouverture du formulaire
   var dejaNavigue = false;    // vrai dès qu'on a changé d'écran dans l'appli
   var minuteur;
@@ -217,6 +218,12 @@
     }).join('') + '</div>';
   }
 
+  function choisirFiltre(valeur, reafficher) {
+    filtre = valeur;
+    DB.enregistrer('reglages', { id: 'filtre', valeur: filtre });
+    reafficher();
+  }
+
   function ecranListe() {
     entete('Mes rendez-vous', false);
     ongletActif('rdv');
@@ -277,15 +284,124 @@
       document.getElementById('ajouter').addEventListener('click', function () { location.hash = 'nouveau'; });
       document.getElementById('prenoms').addEventListener('click', function () { location.hash = 'profils'; });
       ecran.querySelectorAll('[data-filtre]').forEach(function (b) {
-        b.addEventListener('click', function () {
-          filtre = b.dataset.filtre;
-          DB.enregistrer('reglages', { id: 'filtre', valeur: filtre });
-          ecranListe();
-        });
+        b.addEventListener('click', function () { choisirFiltre(b.dataset.filtre, ecranListe); });
       });
       ecran.querySelectorAll('[data-id]').forEach(function (b) {
         b.addEventListener('click', function () { location.hash = 'fiche-' + b.dataset.id; });
       });
+    });
+  }
+
+  /* ---------- Écran : calendrier ---------- */
+
+  var moisAffiche = null;   // 'AAAA-MM' du mois affiché
+  var jourChoisi = null;    // 'AAAA-MM-JJ' du jour touché
+  var NOMS_JOURS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+  var fmtJourMois = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long' });
+
+  function changerMois(mois, decalage) {
+    var p = mois.split('-');
+    var d = new Date(+p[0], +p[1] - 1 + decalage, 1);
+    return d.getFullYear() + '-' + deuxChiffres(d.getMonth() + 1);
+  }
+
+  // Remplissage d'un jour : une couleur, ou deux moitiés si les deux profils ont un rendez-vous.
+  function fondJour(ids) {
+    if (ids.length === 2) return 'linear-gradient(135deg,' + COULEURS.p1 + ' 50%,' + COULEURS.p2 + ' 50%)';
+    return COULEURS[ids[0]];
+  }
+
+  function ecranCalendrier() {
+    entete('Calendrier', false);
+    ongletActif('calendrier');
+    var jour = aujourdhui();
+    if (!moisAffiche) moisAffiche = jour.slice(0, 7);
+
+    return DB.tout('rdv').then(function (tous) {
+      var visibles = tous.filter(function (r) { return filtre === 'tous' || profilDe(r) === filtre; });
+      var parJour = {};
+      visibles.forEach(function (r) { (parJour[r.date] = parJour[r.date] || []).push(r); });
+      Object.keys(parJour).forEach(function (k) { parJour[k].sort(trierParDate); });
+
+      // Jour sélectionné par défaut : aujourd'hui si on regarde le mois en cours, sinon le premier jour avec rendez-vous.
+      if (!jourChoisi || jourChoisi.slice(0, 7) !== moisAffiche) {
+        if (jour.slice(0, 7) === moisAffiche) jourChoisi = jour;
+        else jourChoisi = Object.keys(parJour).filter(function (k) { return k.slice(0, 7) === moisAffiche; }).sort()[0] || null;
+      }
+
+      var p = moisAffiche.split('-');
+      var annee = +p[0], mois = +p[1] - 1;
+      var nbJours = new Date(annee, mois + 1, 0).getDate();
+      var decalageLundi = (new Date(annee, mois, 1).getDay() + 6) % 7;   // lundi = 0 … dimanche = 6
+
+      var cases = '';
+      for (var v = 0; v < decalageLundi; v++) cases += '<span class="case vide-case" aria-hidden="true"></span>';
+      for (var n = 1; n <= nbJours; n++) {
+        var iso = moisAffiche + '-' + deuxChiffres(n);
+        var rdvs = parJour[iso] || [];
+        var ids = [];
+        rdvs.forEach(function (r) { var id = profilDe(r); if (ids.indexOf(id) < 0) ids.push(id); });
+        ids.sort();
+        var etiquette = fmtJourMois.format(versDate(iso)) + (iso === jour ? ", aujourd'hui" : '') +
+          (rdvs.length ? ', ' + rdvs.length + ' rendez-vous (' + ids.map(function (i) { return profil(i).prenom; }).join(' et ') + ')' : '');
+        cases += '<button type="button" class="case' + (iso === jour ? ' auj' : '') + (iso === jourChoisi ? ' choisi' : '') +
+          (rdvs.length ? ' avec' : '') + '" data-jour="' + iso + '" aria-label="' + echapper(etiquette) + '"' +
+          (iso === jourChoisi ? ' aria-pressed="true"' : ' aria-pressed="false"') + '>' +
+          '<span class="rond"' + (rdvs.length ? ' style="background:' + fondJour(ids) + '"' : '') + '>' + n + '</span>' +
+          (rdvs.length > 1 ? '<span class="nb" aria-hidden="true">' + rdvs.length + '</span>' : '') +
+          '</button>';
+      }
+
+      var detail = '';
+      if (jourChoisi) {
+        var duJour = parJour[jourChoisi] || [];
+        detail = '<section class="detail-jour" aria-live="polite"><h2>' + echapper(jourComplet(jourChoisi)) + '</h2>' +
+          (duJour.length
+            ? '<ul class="liste">' + duJour.map(function (r) { return carteRdv(r, r.date < jour); }).join('') + '</ul>'
+            : '<p class="neant">Aucun rendez-vous ce jour-là.</p>') +
+          '<button type="button" class="btn secondaire large" id="ajouter-jour">' + ICONE_PLUS + 'Ajouter un rendez-vous ce jour-là</button>' +
+          '</section>';
+      }
+
+      ecran.innerHTML =
+        barreFiltre() +
+        '<div class="nav-mois">' +
+          '<button type="button" class="btn secondaire fleche" id="mois-prec" aria-label="Mois précédent">' + ICONE_RETOUR + '</button>' +
+          '<h2 id="nom-mois">' + echapper(fmtMois.format(new Date(annee, mois, 1))) + '</h2>' +
+          '<button type="button" class="btn secondaire fleche" id="mois-suiv" aria-label="Mois suivant">' + ICONE_RETOUR.replace('M15 5l-7 7 7 7', 'M9 5l7 7-7 7') + '</button>' +
+        '</div>' +
+        (moisAffiche !== jour.slice(0, 7) ? '<p class="centre"><button type="button" class="lien" id="revenir">Revenir à aujourd\'hui</button></p>' : '') +
+        '<div class="grille" role="group" aria-labelledby="nom-mois">' +
+          NOMS_JOURS.map(function (j) { return '<span class="nom-jour" aria-hidden="true">' + j + '</span>'; }).join('') +
+          cases +
+        '</div>' +
+        '<div class="legende" aria-hidden="true">' +
+          profils.map(function (pr) { return '<span><span class="pastille" style="--c:' + COULEURS[pr.id] + '"></span>' + echapper(pr.prenom) + '</span>'; }).join('') +
+          '<span><span class="rond-auj"></span>Aujourd\'hui</span>' +
+        '</div>' +
+        detail;
+
+      ecran.querySelectorAll('[data-filtre]').forEach(function (b) {
+        b.addEventListener('click', function () { choisirFiltre(b.dataset.filtre, ecranCalendrier); });
+      });
+      document.getElementById('mois-prec').addEventListener('click', function () { moisAffiche = changerMois(moisAffiche, -1); ecranCalendrier(); });
+      document.getElementById('mois-suiv').addEventListener('click', function () { moisAffiche = changerMois(moisAffiche, 1); ecranCalendrier(); });
+      var rev = document.getElementById('revenir');
+      if (rev) rev.addEventListener('click', function () { moisAffiche = jour.slice(0, 7); jourChoisi = jour; ecranCalendrier(); });
+      ecran.querySelectorAll('[data-jour]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          jourChoisi = b.dataset.jour;
+          ecranCalendrier().then(function () {
+            var d = document.querySelector('.detail-jour');
+            if (d && d.getBoundingClientRect().top > window.innerHeight - 160) d.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+        });
+      });
+      ecran.querySelectorAll('.detail-jour [data-id]').forEach(function (b) {
+        b.addEventListener('click', function () { location.hash = 'fiche-' + b.dataset.id; });
+      });
+      var aj = document.getElementById('ajouter-jour');
+      if (aj) aj.addEventListener('click', function () { dateAPreremplir = jourChoisi; location.hash = 'nouveau'; });
     });
   }
 
@@ -393,6 +509,8 @@
     return charge.then(function (r) {
       if (id && !r) { location.replace('#rdv'); return; }
       r = r || { profilId: filtre === 'p2' ? 'p2' : 'p1', date: '', heure: '', medecin: '', specialite: '', adresse: '', motif: '', documents: [], questions: '', compteRendu: '' };
+      if (!id && dateAPreremplir) { r.date = dateAPreremplir; }
+      dateAPreremplir = null;
       var pid = profilDe(r);
       var docsTexte = (r.documents || []).map(function (d) { return d.texte; }).join('\n');
 
@@ -444,7 +562,7 @@
         champAFocaliser = null;
         if (c) { c.scrollIntoView({ block: 'center' }); c.focus(); }
       } else if (!id) {
-        document.getElementById('date').focus();
+        document.getElementById(r.date ? 'heure' : 'date').focus();
       }
     });
   }
@@ -495,6 +613,7 @@
       message(id ? 'Rendez-vous modifié' : 'Rendez-vous ajouté');
       if (id && dejaNavigue) history.back();          // retour à la fiche
       else if (id) location.replace('#fiche-' + id);
+      else if (dejaNavigue) history.back();         // retour à la liste ou au calendrier
       else location.hash = 'rdv';
     }).catch(function () {
       message("Désolé, l'enregistrement a échoué.");
@@ -545,7 +664,7 @@
       { p: 'p1', date: decaler(j, 3), heure: '10:30', medecin: 'Dr Sophie Lambert', specialite: 'Médecin généraliste', adresse: '12 rue des Tilleuls, 69003 Lyon', motif: 'Renouvellement d\'ordonnance', documents: ['Carte Vitale', 'Ordonnance en cours'], questions: 'Vaccin contre la grippe cette année ?\nDouleur à l\'épaule droite depuis un mois' },
       { p: 'p2', date: decaler(j, 6), heure: '15:00', medecin: 'Dr Claire Fontaine', specialite: 'Dermatologue', adresse: '7 rue Garibaldi, 69006 Lyon', motif: 'Contrôle des grains de beauté', documents: ['Carte Vitale', 'Carte de mutuelle'], questions: '' },
       { p: 'p1', date: decaler(j, 12), heure: '14:15', medecin: 'Dr Karim Benali', specialite: 'Ophtalmologue', adresse: 'Clinique du Parc, 155 boulevard Stalingrad, 69006 Lyon', motif: 'Contrôle de la vue', documents: ['Carte Vitale', 'Lunettes actuelles', 'Carte de mutuelle'], questions: '' },
-      { p: 'p2', date: decaler(j, 26), heure: '09:00', medecin: 'Cabinet dentaire Morel', specialite: 'Dentiste', adresse: '4 place Bellecour, 69002 Lyon', motif: 'Détartrage', documents: ['Carte Vitale'], questions: '' },
+      { p: 'p2', date: decaler(j, 12), heure: '09:00', medecin: 'Cabinet dentaire Morel', specialite: 'Dentiste', adresse: '4 place Bellecour, 69002 Lyon', motif: 'Détartrage', documents: ['Carte Vitale'], questions: '' },
       { p: 'p1', date: decaler(j, 47), heure: '', medecin: 'Laboratoire Bioanalyse', specialite: 'Laboratoire d\'analyses', adresse: '30 avenue Jean Jaurès, 69007 Lyon', motif: 'Prise de sang à jeun', documents: ['Ordonnance du Dr Lambert'], questions: '' },
       { p: 'p1', date: decaler(j, -18), heure: '11:00', medecin: 'Dr Anne Rousseau', specialite: 'Cardiologue', adresse: 'Hôpital Saint-Joseph, 20 quai Claude Bernard, 69007 Lyon', motif: 'Bilan annuel', documents: ['Électrocardiogramme 2025'], questions: 'Faut-il continuer le traitement ?', compteRendu: 'Tension correcte. Continuer le traitement. Revoir dans un an.' },
       { p: 'p2', date: decaler(j, -64), heure: '16:45', medecin: 'Marc Dubois', specialite: 'Kinésithérapeute', adresse: '8 rue Paul Bert, 69003 Lyon', motif: 'Séance genou', documents: [], questions: '' }
@@ -584,7 +703,7 @@
     else if (h.indexOf('fiche-') === 0) rendu = ecranFiche(h.slice(6));
     else if (h.indexOf('modifier-') === 0) rendu = ecranFormulaire(h.slice(9));
     else if (h === 'profils') rendu = ecranProfils(false);
-    else if (h === 'calendrier') rendu = ecranBientot('Calendrier', 'Cet écran arrivera à l\'étape 3.');
+    else if (h === 'calendrier') rendu = ecranCalendrier();
     else if (h === 'contacts') rendu = ecranBientot('Contacts', 'Cet écran arrivera à l\'étape 4.');
     else rendu = ecranListe();
     window.scrollTo(0, 0);

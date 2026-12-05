@@ -236,3 +236,35 @@ legend { font-size: 20px; font-weight: 700; color: var(--bleu); padding: 0; marg
 .boite p { margin: 0 0 20px; }
 .btn.danger-plein { background: var(--rouge); border-color: var(--rouge); color: #fff; }
 @media (min-height: 700px) { .voile { align-items: center; } }
+
+/* Calendrier */
+.centre { text-align: center; margin: 0; }
+.nav-mois { display: grid; grid-template-columns: 56px minmax(0,1fr) 56px; align-items: center; gap: 8px; margin: 18px 0 8px; }
+.nav-mois h2 { text-align: center; font-size: 24px; text-transform: capitalize; }
+.btn.fleche { padding: 0; width: 56px; }
+.grille { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 4px 2px; margin-top: 8px; }
+.nom-jour { text-align: center; font-size: 15px; font-weight: 700; color: var(--encre-douce); padding-bottom: 4px; }
+.case {
+  appearance: none; border: 2px solid transparent; background: none; font: inherit; color: var(--encre);
+  min-height: 52px; padding: 2px 0; border-radius: 12px; cursor: pointer; position: relative;
+  display: flex; align-items: center; justify-content: center;
+}
+.case .rond {
+  width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  font-size: 18px; font-weight: 700;
+}
+.case.avec .rond { color: #fff; }
+.case.auj .rond { box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--corail); }
+.case.auj:not(.avec) .rond { color: var(--corail); box-shadow: inset 0 0 0 3px var(--corail); }
+.case.choisi { border-color: var(--encre); background: var(--fond-doux); }
+.case .nb {
+  position: absolute; top: 0; right: 0; min-width: 20px; height: 20px; border-radius: 10px;
+  background: var(--encre); color: #fff; font-size: 14px; font-weight: 700; line-height: 20px; padding: 0 4px;
+}
+.legende { display: flex; flex-wrap: wrap; gap: 8px 18px; justify-content: center; margin: 14px 0 6px; font-size: 16px; color: var(--encre-douce); }
+.legende > span { display: inline-flex; align-items: center; gap: 6px; }
+.rond-auj { width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 3px var(--corail); display: inline-block; }
+.detail-jour { border-top: 2px solid var(--trait); margin-top: 14px; padding-top: 18px; display: grid; gap: 12px; }
+.detail-jour h2 { font-size: 21px; }
+.detail-jour .neant { margin: 0; }
+@media (max-width: 360px) { .case .rond { width: 36px; height: 36px; font-size: 16px; } .nav-mois h2 { font-size: 21px; } }
