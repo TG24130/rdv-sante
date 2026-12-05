@@ -13,7 +13,7 @@ puis ouvrir http://localhost:8000.
 2. [x] Fiche + 2 profils (liste commune en couleur, filtre Tous / prénom)
 3. [x] Calendrier (mois, lundi en premier, couleurs des profils)
 4. [x] Contacts (un carnet par profil, bouton Appeler, lien avec les rendez-vous)
-5. [ ] Rappels (.ics) et sauvegarde
+5. [x] Rappels (.ics, alerte la veille) et sauvegarde (export / import JSON)
 6. [ ] Installation sur le téléphone (hors connexion)
 
 ## Fichiers

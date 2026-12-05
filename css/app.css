@@ -280,3 +280,12 @@ legend { font-size: 20px; font-weight: 700; color: var(--bleu); padding: 0; marg
 .btn.appeler { background: #17663a; border-color: #17663a; font-size: 20px; }  /* vert « décrocher » */
 select { appearance: none; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 9l6 6 6-6' fill='none' stroke='%23141a22' stroke-width='2.6'/%3E%3C/svg%3E") no-repeat right 12px center / 24px; padding-right: 44px; }
 select:disabled { color: var(--encre-douce); background-color: var(--fond-doux); }
+
+/* Rappels et sauvegarde */
+.rappel { background: #fff4d6; border: 2px solid #e8cf86; border-radius: var(--rayon); padding: 14px 16px; margin-bottom: 16px; display: grid; gap: 10px; color: #4a3200; }
+.rappel p { margin: 0; }
+.titre-section { font-size: 22px; color: var(--bleu); }
+.etat-sauvegarde { font-weight: 700; }
+label.btn { cursor: pointer; }
+.cache { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+label.btn:has(+ .cache:focus-visible) { outline: 3px solid #f0a020; outline-offset: 2px; }

@@ -7,6 +7,7 @@
  *   #nouveau        formulaire d'ajout
  *   #modifier-ID    formulaire de modification
  *   #profils        prénoms des deux profils
+ *   #sauvegarde     export / import des données
  *   #calendrier     calendrier du mois
  *   #contacts       carnet de contacts (un par profil)
  *   #contact-nouveau / #contact-ID   ajout / modification d'un contact
@@ -36,7 +37,8 @@
   function profilDe(r) { return r.profilId === 'p2' ? 'p2' : 'p1'; } // anciens rdv sans profil → p1
 
   function chargerReglages() {
-    return Promise.all([DB.lire('reglages', 'profils'), DB.lire('reglages', 'filtre')]).then(function (res) {
+    return Promise.all([DB.lire('reglages', 'profils'), DB.lire('reglages', 'filtre'), DB.lire('reglages', 'sauvegarde')]).then(function (res) {
+      if (res[2] && res[2].le) derniereSauvegarde = res[2].le;
       if (res[0] && res[0].liste) { profils = res[0].liste; profilsConfigures = true; }
       if (res[1] && /^(tous|p1|p2)$/.test(res[1].valeur)) filtre = res[1].valeur;
     });
@@ -115,6 +117,7 @@
   var ICONE_PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
   var ICONE_CARTE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0113 0c0 4.8-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg>';
   var ICONE_CRAYON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>';
+  var ICONE_CLOCHE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15L6 16zM10 20.5a2 2 0 004 0"/></svg>';
   var ICONE_POUBELLE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/></svg>';
 
   function entete(texte, avecRetour) {
@@ -240,10 +243,12 @@
           '<p>Ajoutez votre premier rendez-vous médical.</p>' +
           '<button type="button" class="btn large" id="ajouter">' + ICONE_PLUS + 'Ajouter un rendez-vous</button>' +
           '<button type="button" class="btn secondaire large" id="exemples">Essayer avec des exemples</button>' +
+          '<button type="button" class="lien" id="recuperer">Nouveau téléphone ? Récupérer une sauvegarde</button><br>' +
           '<button type="button" class="lien" id="prenoms">Prénoms des profils : ' + echapper(profils[0].prenom) + ' et ' + echapper(profils[1].prenom) + '</button>' +
           '</div>';
         document.getElementById('ajouter').addEventListener('click', function () { location.hash = 'nouveau'; });
         document.getElementById('exemples').addEventListener('click', chargerExemples);
+        document.getElementById('recuperer').addEventListener('click', function () { location.hash = 'sauvegarde'; });
         document.getElementById('prenoms').addEventListener('click', function () { location.hash = 'profils'; });
         return;
       }
@@ -253,7 +258,11 @@
       var avenir = visibles.filter(function (r) { return r.date >= jour; }).sort(trierParDate);
       var passes = visibles.filter(function (r) { return r.date < jour; }).sort(trierParDate).reverse();
 
-      var html = '<button type="button" class="btn large" id="ajouter">' + ICONE_PLUS + 'Ajouter un rendez-vous</button>' + barreFiltre();
+      var html = (sauvegardeEnRetard()
+          ? '<div class="rappel"><p><strong>Pensez à sauvegarder vos données.</strong> ' + echapper(texteDerniereSauvegarde()) + '</p>' +
+            '<button type="button" class="btn secondaire large" id="rappel-sauvegarde">Sauvegarder maintenant</button></div>'
+          : '') +
+        '<button type="button" class="btn large" id="ajouter">' + ICONE_PLUS + 'Ajouter un rendez-vous</button>' + barreFiltre();
 
       if (avenir.length) {
         var p = avenir[0];
@@ -279,11 +288,13 @@
         html += '<details class="passes"><summary>Rendez-vous passés (' + passes.length + ')</summary>' +
           grouperParMois(passes, true) + '</details>';
       }
-      html += '<p style="text-align:center;margin-top:28px"><button type="button" class="lien" id="prenoms">Modifier les prénoms des profils</button></p>';
+      html += '<p style="text-align:center;margin-top:28px"><button type="button" class="lien" id="prenoms">Sauvegarde et profils</button></p>';
 
       ecran.innerHTML = html;
       document.getElementById('ajouter').addEventListener('click', function () { location.hash = 'nouveau'; });
-      document.getElementById('prenoms').addEventListener('click', function () { location.hash = 'profils'; });
+      document.getElementById('prenoms').addEventListener('click', function () { location.hash = 'sauvegarde'; });
+      var rs = document.getElementById('rappel-sauvegarde');
+      if (rs) rs.addEventListener('click', function () { location.hash = 'sauvegarde'; });
       ecran.querySelectorAll('[data-filtre]').forEach(function (b) {
         b.addEventListener('click', function () { choisirFiltre(b.dataset.filtre, ecranListe); });
       });
@@ -530,6 +541,247 @@
     });
   }
 
+  /* ---------- Fichiers : téléchargement ---------- */
+
+  // Propose un fichier au téléphone (téléchargement classique).
+  function telecharger(nomFichier, contenu, type) {
+    var blob = new Blob([contenu], { type: type });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = nomFichier;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+
+  // Partage (e-mail, Drive, Fichiers…) quand le téléphone le permet.
+  function peutPartagerFichier() {
+    try {
+      return !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.json', { type: 'application/json' })] }));
+    } catch (e) { return false; }
+  }
+
+  function partager(nomFichier, contenu, type) {
+    var fichier = new File([contenu], nomFichier, { type: type });
+    return navigator.share({ files: [fichier], title: nomFichier });
+  }
+
+  // « Dr Sophie Lambert » → « dr-sophie-lambert » (pour les noms de fichiers).
+  function nomSimple(texte) {
+    return String(texte || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'rdv';
+  }
+
+  /* ---------- Rappels : fichier agenda (.ics) ---------- */
+
+  // Texte protégé selon la norme des agendas (RFC 5545).
+  function icsTexte(t) {
+    return String(t || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+  }
+
+  // Les lignes d'un fichier agenda ne doivent pas dépasser 75 octets : on les replie.
+  function icsReplier(ligne) {
+    var morceaux = [], courant = '', taille = 0;
+    Array.from(ligne).forEach(function (car) {
+      var octets = unescape(encodeURIComponent(car)).length;
+      if (taille + octets > (morceaux.length ? 74 : 75)) { morceaux.push(courant); courant = ''; taille = 0; }
+      courant += car; taille += octets;
+    });
+    morceaux.push(courant);
+    return morceaux.join('\r\n ');
+  }
+
+  function icsDateHeure(d) {
+    return d.getFullYear() + deuxChiffres(d.getMonth() + 1) + deuxChiffres(d.getDate()) + 'T' +
+      deuxChiffres(d.getHours()) + deuxChiffres(d.getMinutes()) + '00';
+  }
+
+  function creerIcs(r, contact) {
+    var pid = profilDe(r);
+    var maintenant = new Date();
+    var horodatage = maintenant.getUTCFullYear() + deuxChiffres(maintenant.getUTCMonth() + 1) + deuxChiffres(maintenant.getUTCDate()) + 'T' +
+      deuxChiffres(maintenant.getUTCHours()) + deuxChiffres(maintenant.getUTCMinutes()) + deuxChiffres(maintenant.getUTCSeconds()) + 'Z';
+    var titreRdv = 'RDV ' + r.medecin + (r.specialite ? ' (' + r.specialite + ')' : '') + ' – ' + profil(pid).prenom;
+
+    var description = [];
+    if (r.motif) description.push('Motif : ' + r.motif);
+    if (contact && contact.telephone) description.push('Téléphone : ' + contact.telephone);
+    if ((r.documents || []).length) description.push('Documents à apporter :\n' + r.documents.map(function (d) { return '- ' + d.texte; }).join('\n'));
+    if (r.questions) description.push('Questions à poser :\n' + r.questions);
+
+    var lignes = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mes rendez-vous sante//FR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+      'BEGIN:VEVENT', 'UID:' + r.id + '@mes-rdv-sante', 'DTSTAMP:' + horodatage];
+
+    if (r.heure) {
+      // Heure locale du téléphone (« heure flottante ») : 1 h de rendez-vous, alerte 24 h avant.
+      var p = r.heure.split(':');
+      var debut = versDate(r.date); debut.setHours(+p[0], +p[1], 0, 0);
+      var fin = new Date(debut.getTime() + 3600000);
+      lignes.push('DTSTART:' + icsDateHeure(debut), 'DTEND:' + icsDateHeure(fin));
+    } else {
+      // Heure inconnue : rendez-vous sur la journée, alerte la veille à 9 h.
+      lignes.push('DTSTART;VALUE=DATE:' + r.date.replace(/-/g, ''), 'DTEND;VALUE=DATE:' + decaler(r.date, 1).replace(/-/g, ''));
+    }
+    lignes.push('SUMMARY:' + icsTexte(titreRdv));
+    if (r.adresse) lignes.push('LOCATION:' + icsTexte(r.adresse.replace(/\s*\n\s*/g, ', ')));
+    if (description.length) lignes.push('DESCRIPTION:' + icsTexte(description.join('\n\n')));
+    lignes.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsTexte('Demain : ' + titreRdv),
+      'TRIGGER:' + (r.heure ? '-P1D' : '-PT15H'), 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR');
+    return lignes.map(icsReplier).join('\r\n') + '\r\n';
+  }
+
+  function ajouterAgenda(r, contact) {
+    var nom = 'rdv-' + r.date + '-' + nomSimple(r.medecin) + '.ics';
+    telecharger(nom, creerIcs(r, contact), 'text/calendar;charset=utf-8');
+    message('Fichier agenda créé');
+  }
+
+  /* ---------- Sauvegarde : export et import ---------- */
+
+  var derniereSauvegarde = null;   // date ISO du dernier export
+
+  function joursDepuis(iso) {
+    return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+  }
+
+  function texteDerniereSauvegarde() {
+    if (!derniereSauvegarde) return 'Aucune sauvegarde pour l\'instant.';
+    var n = joursDepuis(derniereSauvegarde);
+    return 'Dernière sauvegarde : ' + (n === 0 ? "aujourd'hui" : n === 1 ? 'hier' : 'il y a ' + n + ' jours') + '.';
+  }
+
+  // Rappel sur la liste : jamais sauvegardé, ou pas depuis 30 jours.
+  function sauvegardeEnRetard() {
+    return !derniereSauvegarde || joursDepuis(derniereSauvegarde) >= 30;
+  }
+
+  function contenuExport() {
+    return Promise.all([DB.tout('rdv'), DB.tout('contacts')]).then(function (res) {
+      return {
+        nom: res[0].length + ' rendez-vous, ' + res[1].length + ' contact' + (res[1].length > 1 ? 's' : ''),
+        texte: JSON.stringify({
+          application: 'mes-rdv-sante', format: 1, exporteLe: new Date().toISOString(),
+          profils: profils, rdv: res[0], contacts: res[1]
+        }, null, 1)
+      };
+    });
+  }
+
+  function noterSauvegarde() {
+    derniereSauvegarde = new Date().toISOString();
+    return DB.enregistrer('reglages', { id: 'sauvegarde', le: derniereSauvegarde });
+  }
+
+  function chaine(x) { return typeof x === 'string' ? x : (x == null ? '' : String(x)); }
+
+  // Vérifie et nettoie le contenu d'un fichier de sauvegarde. Renvoie null s'il n'est pas valable.
+  function lireSauvegarde(texte) {
+    var d;
+    try { d = JSON.parse(texte); } catch (e) { return null; }
+    if (!d || d.application !== 'mes-rdv-sante' || !Array.isArray(d.rdv) || !Array.isArray(d.contacts)) return null;
+    var pid = function (x) { return x === 'p2' ? 'p2' : 'p1'; };
+    var rdv = d.rdv.filter(function (r) { return r && r.id && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && r.medecin; }).map(function (r) {
+      return {
+        id: chaine(r.id), profilId: pid(r.profilId), contactId: chaine(r.contactId), date: r.date,
+        heure: /^\d{2}:\d{2}$/.test(r.heure) ? r.heure : '', medecin: chaine(r.medecin), specialite: chaine(r.specialite),
+        adresse: chaine(r.adresse), motif: chaine(r.motif),
+        documents: (Array.isArray(r.documents) ? r.documents : []).filter(function (x) { return x && x.texte; })
+          .map(function (x) { return { texte: chaine(x.texte), fait: !!x.fait }; }),
+        questions: chaine(r.questions), compteRendu: chaine(r.compteRendu), creeLe: chaine(r.creeLe), modifieLe: chaine(r.modifieLe)
+      };
+    });
+    var contacts = d.contacts.filter(function (c) { return c && c.id && c.nom; }).map(function (c) {
+      return {
+        id: chaine(c.id), profilId: pid(c.profilId), nom: chaine(c.nom), specialite: chaine(c.specialite),
+        telephone: chaine(c.telephone), adresse: chaine(c.adresse), creeLe: chaine(c.creeLe), modifieLe: chaine(c.modifieLe)
+      };
+    });
+    var lesProfils = Array.isArray(d.profils) && d.profils.length === 2
+      ? [{ id: 'p1', prenom: chaine(d.profils[0].prenom).slice(0, 20) || 'Profil 1' }, { id: 'p2', prenom: chaine(d.profils[1].prenom).slice(0, 20) || 'Profil 2' }]
+      : null;
+    return { rdv: rdv, contacts: contacts, profils: lesProfils, exporteLe: chaine(d.exporteLe) };
+  }
+
+  function importer(fichier) {
+    var lecteur = new FileReader();
+    lecteur.onload = function () {
+      var d = lireSauvegarde(lecteur.result);
+      if (!d) { message("Ce fichier n'est pas une sauvegarde de l'application."); return; }
+      var date = d.exporteLe && !isNaN(new Date(d.exporteLe)) ? ' du ' + fmtJourComplet.format(new Date(d.exporteLe)) : '';
+      confirmer({
+        titre: 'Remplacer vos données ?',
+        texte: 'Le fichier' + date + ' contient ' + d.rdv.length + ' rendez-vous et ' + d.contacts.length + ' contact' + (d.contacts.length > 1 ? 's' : '') +
+          '. Toutes les données actuelles de l\'application seront remplacées par celles du fichier.',
+        oui: 'Oui, remplacer', non: 'Non, annuler'
+      }).then(function (oui) {
+        if (!oui) return;
+        Promise.all([DB.vider('rdv'), DB.vider('contacts')]).then(function () {
+          var ecritures = d.rdv.map(function (r) { return DB.enregistrer('rdv', r); })
+            .concat(d.contacts.map(function (c) { return DB.enregistrer('contacts', c); }));
+          if (d.profils) { profils = d.profils; profilsConfigures = true; ecritures.push(DB.enregistrer('reglages', { id: 'profils', liste: profils })); }
+          return Promise.all(ecritures);
+        }).then(function () {
+          message('Données récupérées');
+          location.hash = 'rdv';
+        }).catch(function () { message("Désolé, la récupération a échoué."); });
+      });
+    };
+    lecteur.onerror = function () { message('Impossible de lire ce fichier.'); };
+    lecteur.readAsText(fichier);
+  }
+
+  function ecranSauvegarde() {
+    entete('Sauvegarde', true);
+    ongletActif('rdv');
+    return contenuExport().then(function (exp) {
+      var partage = peutPartagerFichier();
+      ecran.innerHTML =
+        '<section class="bloc"><h2 class="titre-section">Exporter mes données</h2>' +
+          '<p>Crée un fichier avec tous vos rendez-vous et contacts (' + echapper(exp.nom) + '). ' +
+          'Gardez-le en lieu sûr : si vous changez de téléphone ou si le téléphone est perdu, vous pourrez tout récupérer.</p>' +
+          '<p class="etat-sauvegarde">' + echapper(texteDerniereSauvegarde()) + '</p>' +
+          '<button type="button" class="btn large" id="exporter">Enregistrer le fichier</button>' +
+          (partage ? '<button type="button" class="btn secondaire large" id="partager">Envoyer le fichier (e-mail, Drive…)</button>' : '') +
+          '<p class="aide">Ce fichier contient des informations de santé : ne l\'envoyez qu\'à vous-même.</p>' +
+        '</section>' +
+        '<section class="bloc"><h2 class="titre-section">Importer une sauvegarde</h2>' +
+          '<p>Récupère les données d\'un fichier de sauvegarde. <strong>Attention :</strong> elles remplacent celles qui sont dans l\'application.</p>' +
+          '<label class="btn secondaire large" for="fichier-import">Choisir le fichier…</label>' +
+          '<input type="file" id="fichier-import" accept=".json,application/json" class="cache">' +
+        '</section>' +
+        '<section class="bloc"><h2 class="titre-section">Profils</h2>' +
+          '<p>' + echapper(profils[0].prenom) + ' et ' + echapper(profils[1].prenom) + '</p>' +
+          '<button type="button" class="btn secondaire large" id="prenoms">Modifier les prénoms</button>' +
+        '</section>';
+
+      var nomFichier = 'mes-rdv-sante-' + aujourdhui() + '.json';
+      function apres() { noterSauvegarde().then(function () { document.querySelector('.etat-sauvegarde').textContent = texteDerniereSauvegarde(); }); }
+      document.getElementById('exporter').addEventListener('click', function () {
+        contenuExport().then(function (e) {
+          telecharger(nomFichier, e.texte, 'application/json');
+          message('Fichier de sauvegarde créé');
+          apres();
+        });
+      });
+      var bp = document.getElementById('partager');
+      if (bp) bp.addEventListener('click', function () {
+        contenuExport().then(function (e) {
+          return partager(nomFichier, e.texte, 'application/json').then(apres);
+        }).catch(function (err) {
+          if (!err || err.name !== 'AbortError') message("L'envoi n'a pas pu se faire.");
+        });
+      });
+      document.getElementById('fichier-import').addEventListener('change', function (e) {
+        var f = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (f) importer(f);
+      });
+      document.getElementById('prenoms').addEventListener('click', function () { location.hash = 'profils'; });
+    });
+  }
+
   /* ---------- Écran : fiche d'un rendez-vous ---------- */
 
   function lienItineraire(adresse) {
@@ -569,6 +821,9 @@
           (r.motif ? '<div class="motif">Motif : ' + echapper(r.motif) + '</div>' : '') +
         '</section>' +
 
+        (!passe ? '<section class="bloc"><h3>Rappel</h3>' +
+          '<button type="button" class="btn large" id="agenda">' + ICONE_CLOCHE + 'Ajouter à mon agenda</button>' +
+          '<p class="aide">Crée un fichier pour l\'agenda du téléphone, avec une alerte la veille' + (r.heure ? ' à la même heure' : ' à 9 h') + '.</p></section>' : '') +
         (contact && numeroAppel(contact.telephone) ? '<section class="bloc"><h3>Téléphone</h3>' + boutonAppeler(contact) + '</section>' : '') +
         '<section class="bloc"><h3>Adresse</h3>' +
           (r.adresse
@@ -609,6 +864,8 @@
         });
       });
       document.getElementById('modifier').addEventListener('click', function () { location.hash = 'modifier-' + r.id; });
+      var ag = document.getElementById('agenda');
+      if (ag) ag.addEventListener('click', function () { ajouterAgenda(r, contact); });
       var cr = document.getElementById('ecrire-cr');
       if (cr) cr.addEventListener('click', function () { champAFocaliser = 'compteRendu'; location.hash = 'modifier-' + r.id; });
       document.getElementById('supprimer').addEventListener('click', function () {
@@ -880,6 +1137,7 @@
     else if (h.indexOf('fiche-') === 0) rendu = ecranFiche(h.slice(6));
     else if (h.indexOf('modifier-') === 0) rendu = ecranFormulaire(h.slice(9));
     else if (h === 'profils') rendu = ecranProfils(false);
+    else if (h === 'sauvegarde') rendu = ecranSauvegarde();
     else if (h === 'calendrier') rendu = ecranCalendrier();
     else if (h === 'contacts') rendu = ecranContacts();
     else if (h === 'contact-nouveau') rendu = ecranFormulaireContact(null);

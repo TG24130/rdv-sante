@@ -102,6 +102,13 @@
       });
     },
 
+    vider: function (tiroir) {
+      return operation(tiroir, 'readwrite', function (m) {
+        if (!m) { memoire[tiroir] = {}; return null; }
+        return m.clear();
+      });
+    },
+
     nouvelId: function () {
       return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     }
