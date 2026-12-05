@@ -8,6 +8,7 @@
  *   #modifier-ID    formulaire de modification
  *   #profils        prénoms des deux profils
  *   #sauvegarde     export / import des données
+ *   #ordonnances-ID (contact) / #ordonnance-ID / #ordonnance-nouvelle / #ordonnance-modifier-ID
  *   #calendrier     calendrier du mois
  *   #contacts       carnet de contacts (un par profil)
  *   #contact-nouveau / #contact-ID   ajout / modification d'un contact
@@ -440,7 +441,7 @@
     return '<a class="btn large appeler" href="tel:' + echapper(numeroAppel(c.telephone)) + '">' + ICONE_TEL + 'Appeler ' + echapper(c.telephone) + '</a>';
   }
 
-  function carteContact(c) {
+  function carteContact(c, nbOrdo) {
     var pid = profilDe(c);
     return '<li class="contact" style="--c:' + COULEURS[pid] + '">' +
       '<div class="contact-tete"><div><h3>' + echapper(c.nom) + '</h3>' +
@@ -450,21 +451,24 @@
       '<div class="contact-actions">' +
         (c.adresse ? '<a class="btn secondaire" target="_blank" rel="noopener" href="' + echapper(lienItineraire(c.adresse)) + '">' + ICONE_CARTE + 'Itinéraire</a>' : '') +
         '<button type="button" class="btn secondaire" data-modifier="' + echapper(c.id) + '">' + ICONE_CRAYON + 'Modifier</button>' +
+        '<button type="button" class="btn secondaire bouton-ordo" data-ordonnances="' + echapper(c.id) + '">' + ICONE_DOC + 'Ordonnances (' + (nbOrdo || 0) + ')</button>' +
       '</div></li>';
   }
 
   function ecranContacts() {
     entete('Contacts', false);
     ongletActif('contacts');
-    return DB.tout('contacts').then(function (tous) {
-      var html = '<button type="button" class="btn large" id="ajouter-contact">' + ICONE_PLUS + 'Ajouter un contact</button>' + barreFiltre();
+    return Promise.all([DB.tout('contacts'), DB.tout('ordonnances')]).then(function (res) {
+      var tous = res[0], nbOrdo = compterParContact(res[1]);
+      var html = '<div class="deux-boutons"><button type="button" class="btn large" id="ajouter-contact">' + ICONE_PLUS + 'Ajouter un contact</button>' +
+        '<button type="button" class="btn secondaire large" id="scanner">' + ICONE_PHOTO + 'Scanner une ordonnance</button></div>' + barreFiltre();
       var groupes = filtre === 'tous' ? profils : [profil(filtre)];
       groupes.forEach(function (p) {
         var liste = tous.filter(function (c) { return profilDe(c) === p.id; }).sort(trierParNom);
         html += '<h2 class="mois titre-carnet" style="--c:' + COULEURS[p.id] + '"><span class="pastille" aria-hidden="true"></span>Contacts de ' + echapper(p.prenom) +
           ' <span class="compte">(' + liste.length + ')</span></h2>';
         html += liste.length
-          ? '<ul class="liste">' + liste.map(carteContact).join('') + '</ul>'
+          ? '<ul class="liste">' + liste.map(function (c) { return carteContact(c, nbOrdo[c.id]); }).join('') + '</ul>'
           : '<p class="neant">Aucun contact pour ' + echapper(p.prenom) + '.</p>';
       });
       ecran.innerHTML = html;
@@ -475,6 +479,13 @@
       ecran.querySelectorAll('[data-modifier]').forEach(function (b) {
         b.addEventListener('click', function () { location.hash = 'contact-' + b.dataset.modifier; });
       });
+      ecran.querySelectorAll('[data-ordonnances]').forEach(function (b) {
+        b.addEventListener('click', function () { location.hash = 'ordonnances-' + b.dataset.ordonnances; });
+      });
+      document.getElementById('scanner').addEventListener('click', function () {
+        ordonnanceAPreremplir = { profilId: filtre === 'p2' ? 'p2' : 'p1' };
+        location.hash = 'ordonnance-nouvelle';
+      });
     });
   }
 
@@ -484,6 +495,11 @@
     return (id ? DB.lire('contacts', id) : Promise.resolve(null)).then(function (c) {
       if (id && !c) { location.replace('#contacts'); return; }
       c = c || { profilId: filtre === 'p2' ? 'p2' : 'p1', nom: '', specialite: '', telephone: '', adresse: '' };
+      var pourOrdonnance = !!(contactAPreremplir && contactAPreremplir.pourOrdonnance);
+      if (!id && contactAPreremplir) {
+        ['profilId', 'nom', 'specialite', 'adresse'].forEach(function (k) { c[k] = contactAPreremplir[k] || c[k]; });
+      }
+      contactAPreremplir = null;
       var pid = profilDe(c);
       ecran.innerHTML =
         '<form id="form" novalidate>' +
@@ -514,8 +530,10 @@
         if (v('telephone') && numeroAppel(v('telephone')).replace('+', '').length < 4) { signalerErreur('telephone', 'Ce numéro semble incomplet.'); ok = false; }
         if (!ok) { f.querySelector('.invalide input').focus(); return; }
         var maintenant = new Date().toISOString();
+        var idContact = id || DB.nouvelId();
+        if (!id && pourOrdonnance) dernierContactCree = idContact;   // sera choisi au retour dans l'ordonnance
         DB.enregistrer('contacts', {
-          id: id || DB.nouvelId(),
+          id: idContact,
           profilId: f.elements.profilId.value === 'p2' ? 'p2' : 'p1',
           nom: v('nom'), specialite: v('specialite'), telephone: v('telephone'), adresse: v('adresse'),
           creeLe: c.creeLe || maintenant, modifieLe: maintenant
@@ -526,13 +544,19 @@
       });
       var sup = document.getElementById('supprimer');
       if (sup) sup.addEventListener('click', function () {
-        confirmer({
-          titre: 'Supprimer ce contact ?',
-          texte: c.nom + (c.specialite ? ', ' + c.specialite : '') + '. Les rendez-vous déjà notés ne seront pas effacés.',
-          oui: 'Oui, supprimer', non: 'Non, garder'
-        }).then(function (oui) {
-          if (!oui) return;
-          DB.supprimer('contacts', c.id).then(function () {
+        DB.tout('ordonnances').then(function (ordos) {
+          var siennes = ordos.filter(function (o) { return o.contactId === c.id; });
+          return confirmer({
+            titre: 'Supprimer ce contact ?',
+            texte: c.nom + (c.specialite ? ', ' + c.specialite : '') + '. Les rendez-vous déjà notés ne seront pas effacés.' +
+              (siennes.length === 1 ? ' ATTENTION : son ordonnance sera aussi supprimée.' : siennes.length > 1 ? ' ATTENTION : ses ' + siennes.length + ' ordonnances seront aussi supprimées.' : ''),
+            oui: 'Oui, supprimer', non: 'Non, garder'
+          }).then(function (oui) { return oui ? siennes : null; });
+        }).then(function (siennes) {
+          if (!siennes) return;
+          Promise.all(siennes.map(function (o) { return DB.supprimer('ordonnances', o.id); })).then(function () {
+            return DB.supprimer('contacts', c.id);
+          }).then(function () {
             message('Contact supprimé');
             location.replace('#contacts');
           });
@@ -657,15 +681,47 @@
     return !derniereSauvegarde || joursDepuis(derniereSauvegarde) >= 30;
   }
 
-  function contenuExport() {
-    return Promise.all([DB.tout('rdv'), DB.tout('contacts')]).then(function (res) {
-      return {
-        nom: res[0].length + ' rendez-vous, ' + res[1].length + ' contact' + (res[1].length > 1 ? 's' : ''),
-        texte: JSON.stringify({
-          application: 'mes-rdv-sante', format: 1, exporteLe: new Date().toISOString(),
-          profils: profils, rdv: res[0], contacts: res[1]
-        }, null, 1)
-      };
+  // Photo → texte (pour le fichier de sauvegarde), et l'inverse.
+  function versTexte(blob) {
+    return new Promise(function (resolve, reject) {
+      var l = new FileReader();
+      l.onload = function () { resolve(l.result); };
+      l.onerror = function () { reject(l.error); };
+      l.readAsDataURL(blob);
+    });
+  }
+
+  var FORMAT_PAGE = /^data:(image\/(?:jpeg|png|webp)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/;
+  function versBlob(texte) {
+    var m = FORMAT_PAGE.exec(texte);
+    if (!m) return null;
+    var binaire = atob(m[2]);
+    var octets = new Uint8Array(binaire.length);
+    for (var i = 0; i < binaire.length; i++) octets[i] = binaire.charCodeAt(i);
+    return { type: m[1], blob: new Blob([octets], { type: m[1] }) };
+  }
+
+  function pluriel(n, mot) { return n + ' ' + mot + (n > 1 ? 's' : ''); }
+
+  function resumeContenu(nRdv, nContacts, nOrdos) {
+    return nRdv + ' rendez-vous, ' + pluriel(nContacts, 'contact') + ' et ' + pluriel(nOrdos, 'ordonnance');
+  }
+
+  function contenuExport(avecTexte) {
+    return Promise.all([DB.tout('rdv'), DB.tout('contacts'), DB.tout('ordonnances')]).then(function (res) {
+      var resultat = { nom: resumeContenu(res[0].length, res[1].length, res[2].length) };
+      if (!avecTexte) return resultat;
+      return Promise.all(res[2].map(function (o) {
+        return Promise.all((o.pages || []).map(function (p) { return versTexte(p.blob); })).then(function (pages) {
+          return { id: o.id, profilId: o.profilId, contactId: o.contactId, date: o.date, note: o.note, pages: pages, creeLe: o.creeLe, modifieLe: o.modifieLe };
+        });
+      })).then(function (ordos) {
+        resultat.texte = JSON.stringify({
+          application: 'mes-rdv-sante', format: 2, exporteLe: new Date().toISOString(),
+          profils: profils, rdv: res[0], contacts: res[1], ordonnances: ordos
+        });
+        return resultat;
+      });
     });
   }
 
@@ -701,7 +757,16 @@
     var lesProfils = Array.isArray(d.profils) && d.profils.length === 2
       ? [{ id: 'p1', prenom: chaine(d.profils[0].prenom).slice(0, 20) || 'Profil 1' }, { id: 'p2', prenom: chaine(d.profils[1].prenom).slice(0, 20) || 'Profil 2' }]
       : null;
-    return { rdv: rdv, contacts: contacts, profils: lesProfils, exporteLe: chaine(d.exporteLe) };
+    var ordonnances = (Array.isArray(d.ordonnances) ? d.ordonnances : []).filter(function (o) {
+      return o && o.id && o.contactId && /^\d{4}-\d{2}-\d{2}$/.test(o.date) && Array.isArray(o.pages);
+    }).map(function (o) {
+      return {
+        id: chaine(o.id), profilId: pid(o.profilId), contactId: chaine(o.contactId), date: o.date, note: chaine(o.note),
+        pages: o.pages.map(function (t) { return typeof t === 'string' ? versBlob(t) : null; }).filter(Boolean),
+        creeLe: chaine(o.creeLe), modifieLe: chaine(o.modifieLe)
+      };
+    }).filter(function (o) { return o.pages.length; });
+    return { rdv: rdv, contacts: contacts, ordonnances: ordonnances, profils: lesProfils, exporteLe: chaine(d.exporteLe) };
   }
 
   function importer(fichier) {
@@ -712,14 +777,15 @@
       var date = d.exporteLe && !isNaN(new Date(d.exporteLe)) ? ' du ' + fmtJourComplet.format(new Date(d.exporteLe)) : '';
       confirmer({
         titre: 'Remplacer vos données ?',
-        texte: 'Le fichier' + date + ' contient ' + d.rdv.length + ' rendez-vous et ' + d.contacts.length + ' contact' + (d.contacts.length > 1 ? 's' : '') +
+        texte: 'Le fichier' + date + ' contient ' + resumeContenu(d.rdv.length, d.contacts.length, d.ordonnances.length) +
           '. Toutes les données actuelles de l\'application seront remplacées par celles du fichier.',
         oui: 'Oui, remplacer', non: 'Non, annuler'
       }).then(function (oui) {
         if (!oui) return;
-        Promise.all([DB.vider('rdv'), DB.vider('contacts')]).then(function () {
+        Promise.all([DB.vider('rdv'), DB.vider('contacts'), DB.vider('ordonnances')]).then(function () {
           var ecritures = d.rdv.map(function (r) { return DB.enregistrer('rdv', r); })
-            .concat(d.contacts.map(function (c) { return DB.enregistrer('contacts', c); }));
+            .concat(d.contacts.map(function (c) { return DB.enregistrer('contacts', c); }))
+            .concat(d.ordonnances.map(function (o) { return DB.enregistrer('ordonnances', o); }));
           if (d.profils) { profils = d.profils; profilsConfigures = true; ecritures.push(DB.enregistrer('reglages', { id: 'profils', liste: profils })); }
           return Promise.all(ecritures);
         }).then(function () {
@@ -735,11 +801,15 @@
   function ecranSauvegarde() {
     entete('Sauvegarde', true);
     ongletActif('rdv');
+    // Le fichier est préparé dès l'ouverture : sur iPhone, le partage doit partir aussitôt le bouton touché.
+    var exportPret = null;
+    var preparation = contenuExport(true).then(function (e) { exportPret = e; return e; });
+    function obtenirExport() { return exportPret ? Promise.resolve(exportPret) : preparation; }
     return contenuExport().then(function (exp) {
       var partage = peutPartagerFichier();
       ecran.innerHTML =
         '<section class="bloc"><h2 class="titre-section">Exporter mes données</h2>' +
-          '<p>Crée un fichier avec tous vos rendez-vous et contacts (' + echapper(exp.nom) + '). ' +
+          '<p>Crée un fichier avec tous vos rendez-vous, contacts et ordonnances (' + echapper(exp.nom) + '). ' +
           'Gardez-le en lieu sûr : si vous changez de téléphone ou si le téléphone est perdu, vous pourrez tout récupérer.</p>' +
           '<p class="etat-sauvegarde">' + echapper(texteDerniereSauvegarde()) + '</p>' +
           '<button type="button" class="btn large" id="exporter">Enregistrer le fichier</button>' +
@@ -759,7 +829,7 @@
       var nomFichier = 'mes-rdv-sante-' + aujourdhui() + '.json';
       function apres() { noterSauvegarde().then(function () { document.querySelector('.etat-sauvegarde').textContent = texteDerniereSauvegarde(); }); }
       document.getElementById('exporter').addEventListener('click', function () {
-        contenuExport().then(function (e) {
+        obtenirExport().then(function (e) {
           telecharger(nomFichier, e.texte, 'application/json');
           message('Fichier de sauvegarde créé');
           apres();
@@ -767,7 +837,7 @@
       });
       var bp = document.getElementById('partager');
       if (bp) bp.addEventListener('click', function () {
-        contenuExport().then(function (e) {
+        obtenirExport().then(function (e) {
           return partager(nomFichier, e.texte, 'application/json').then(apres);
         }).catch(function (err) {
           if (!err || err.name !== 'AbortError') message("L'envoi n'a pas pu se faire.");
@@ -779,6 +849,340 @@
         if (f) importer(f);
       });
       document.getElementById('prenoms').addEventListener('click', function () { location.hash = 'profils'; });
+    });
+  }
+
+  /* ---------- Ordonnances (photos ou PDF), rangées par soignant ---------- */
+  /*
+   * Une ordonnance : { id, profilId, contactId, date, note, pages: [{ type, blob }] }
+   * Le soignant est obligatoirement un contact du profil : c'est ce qui permet
+   * de retrouver l'historique des ordonnances de chaque soignant.
+   */
+
+  var ICONE_PHOTO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+  var ICONE_DOC = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></svg>';
+  var ICONE_PARTAGE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M5 13v7h14v-7"/></svg>';
+
+  var urlsTemporaires = [];        // adresses d'images à libérer en changeant d'écran
+  var ordonnanceAPreremplir = null; // { profilId, contactId, date } quand on scanne depuis un contact ou un rendez-vous
+  var contactAPreremplir = null;    // { profilId, nom, specialite, adresse } pour créer un contact depuis un rendez-vous
+  var dernierContactCree = null;    // pour le sélectionner au retour dans le formulaire d'ordonnance
+  var brouillon = null;             // formulaire d'ordonnance en cours (garde les photos si on part ajouter un soignant)
+
+  function urlImage(blob) {
+    var u = URL.createObjectURL(blob);
+    urlsTemporaires.push(u);
+    return u;
+  }
+
+  function libererImages() {
+    urlsTemporaires.forEach(function (u) { URL.revokeObjectURL(u); });
+    urlsTemporaires = [];
+  }
+
+  function estPdf(page) { return page.type === 'application/pdf'; }
+
+  // Réduit une photo (2000 px maximum, JPEG) pour ne pas remplir le téléphone. Les PDF sont gardés tels quels.
+  function preparerFichier(fichier) {
+    if (fichier.type === 'application/pdf') return Promise.resolve({ type: 'application/pdf', blob: fichier });
+    if (!/^image\//.test(fichier.type)) return Promise.reject(new Error('type'));
+    return new Promise(function (resolve) {
+      var img = new Image();
+      var u = URL.createObjectURL(fichier);
+      img.onload = function () {
+        var max = 2000;
+        var echelle = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.naturalWidth * echelle);
+        canvas.height = Math.round(img.naturalHeight * echelle);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(u);
+        canvas.toBlob(function (blob) {
+          resolve(blob ? { type: 'image/jpeg', blob: blob } : { type: fichier.type, blob: fichier });
+        }, 'image/jpeg', 0.85);
+      };
+      img.onerror = function () { URL.revokeObjectURL(u); resolve({ type: fichier.type, blob: fichier }); };
+      img.src = u;
+    });
+  }
+
+  function vignette(page) {
+    return estPdf(page)
+      ? '<span class="vignette-pdf">' + ICONE_DOC + 'PDF</span>'
+      : '<img src="' + urlImage(page.blob) + '" alt="">';
+  }
+
+  function trierOrdonnances(a, b) { return (b.date + b.creeLe).localeCompare(a.date + a.creeLe); }
+
+  function compterParContact(ordonnances) {
+    var n = {};
+    ordonnances.forEach(function (o) { n[o.contactId] = (n[o.contactId] || 0) + 1; });
+    return n;
+  }
+
+  function nbPages(o) {
+    var n = (o.pages || []).length;
+    return n + ' page' + (n > 1 ? 's' : '');
+  }
+
+  /* Visionneuse plein écran */
+  var fermerVisionneuse = null;
+  function ouvrirVisionneuse(blob) {
+    var fond = document.createElement('div');
+    fond.className = 'visionneuse';
+    fond.setAttribute('role', 'dialog');
+    fond.setAttribute('aria-modal', 'true');
+    fond.setAttribute('aria-label', 'Ordonnance en grand');
+    fond.innerHTML = '<div class="visionneuse-barre">' +
+      '<button type="button" class="btn secondaire" data-v="zoom">Agrandir</button>' +
+      '<button type="button" class="btn" data-v="fermer">Fermer</button></div>' +
+      '<div class="visionneuse-image"><img src="' + urlImage(blob) + '" alt="Ordonnance"></div>';
+    function fermer() { document.removeEventListener('keydown', clavier); fond.remove(); fermerVisionneuse = null; }
+    function clavier(e) { if (e.key === 'Escape') fermer(); }
+    fond.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-v]');
+      if (!b) return;
+      if (b.dataset.v === 'fermer') fermer();
+      else { var g = fond.classList.toggle('agrandi'); b.textContent = g ? 'Réduire' : 'Agrandir'; }
+    });
+    document.addEventListener('keydown', clavier);
+    document.body.appendChild(fond);
+    fermerVisionneuse = fermer;
+    fond.querySelector('[data-v=fermer]').focus();
+  }
+
+  function nomFichierPage(o, contact, i, page) {
+    return 'ordonnance-' + o.date + '-' + nomSimple(contact ? contact.nom : 'soignant') + ((o.pages || []).length > 1 ? '-' + (i + 1) : '') +
+      (estPdf(page) ? '.pdf' : '.jpg');
+  }
+
+  function envoyerOrdonnance(o, contact) {
+    var fichiers = (o.pages || []).map(function (p, i) { return new File([p.blob], nomFichierPage(o, contact, i, p), { type: p.type }); });
+    var peut = false;
+    try { peut = !!(navigator.canShare && navigator.canShare({ files: fichiers })); } catch (e) { peut = false; }
+    if (peut) {
+      navigator.share({ files: fichiers, title: 'Ordonnance' }).catch(function (err) {
+        if (!err || err.name !== 'AbortError') message("L'envoi n'a pas pu se faire.");
+      });
+    } else {
+      (o.pages || []).forEach(function (p, i) { telecharger(nomFichierPage(o, contact, i, p), p.blob, p.type); });
+      message('Fichier enregistré');
+    }
+  }
+
+  /* Écran : historique des ordonnances d'un soignant */
+  function ecranOrdonnancesContact(contactId) {
+    entete('Ordonnances', true);
+    ongletActif('contacts');
+    return Promise.all([DB.lire('contacts', contactId), DB.tout('ordonnances')]).then(function (res) {
+      var c = res[0];
+      if (!c) { location.replace('#contacts'); return; }
+      var pid = profilDe(c);
+      var liste = res[1].filter(function (o) { return o.contactId === c.id; }).sort(trierOrdonnances);
+      ecran.innerHTML =
+        '<section class="tete-fiche" style="--c:' + COULEURS[pid] + '">' +
+          '<span class="etiquettes"><span class="etiquette pour">' + echapper(profil(pid).prenom) + '</span></span>' +
+          '<h2 class="qui">' + echapper(c.nom) + '</h2>' +
+          (c.specialite ? '<div class="ou">' + echapper(c.specialite) + '</div>' : '') +
+          '<div class="motif">' + liste.length + ' ordonnance' + (liste.length > 1 ? 's' : '') + '</div>' +
+        '</section>' +
+        '<button type="button" class="btn large" id="scanner" style="margin:16px 0">' + ICONE_PHOTO + 'Scanner une ordonnance</button>' +
+        (liste.length
+          ? '<ul class="liste">' + liste.map(function (o) {
+              return '<li><button type="button" class="carte-ordo" data-ordo="' + echapper(o.id) + '">' +
+                '<span class="vignette">' + vignette(o.pages[0]) + '</span>' +
+                '<span><span class="heure" style="display:block">' + echapper(fmtJourComplet.format(versDate(o.date))) + '</span>' +
+                (o.note ? '<span class="note-ordo">' + echapper(o.note) + '</span>' : '') +
+                '<span class="sp" style="display:block">' + nbPages(o) + '</span></span></button></li>';
+            }).join('') + '</ul>'
+          : '<p class="neant">Aucune ordonnance pour ce soignant.</p>');
+      document.getElementById('scanner').addEventListener('click', function () {
+        ordonnanceAPreremplir = { profilId: pid, contactId: c.id, date: aujourdhui() };
+        location.hash = 'ordonnance-nouvelle';
+      });
+      ecran.querySelectorAll('[data-ordo]').forEach(function (b) {
+        b.addEventListener('click', function () { location.hash = 'ordonnance-' + b.dataset.ordo; });
+      });
+    });
+  }
+
+  /* Écran : une ordonnance */
+  function ecranOrdonnance(id) {
+    entete('Ordonnance', true);
+    ongletActif('contacts');
+    return DB.lire('ordonnances', id).then(function (o) {
+      if (!o) { location.replace('#contacts'); return; }
+      return DB.lire('contacts', o.contactId).then(function (c) {
+        var pid = profilDe(o);
+        ecran.innerHTML =
+          '<section class="tete-fiche" style="--c:' + COULEURS[pid] + '">' +
+            '<span class="etiquettes"><span class="etiquette">Ordonnance</span><span class="etiquette pour">' + echapper(profil(pid).prenom) + '</span></span>' +
+            '<div class="jour">' + echapper(fmtJourComplet.format(versDate(o.date))) + '</div>' +
+            '<h2 class="qui">' + echapper(c ? c.nom : 'Soignant supprimé') + '</h2>' +
+            (c && c.specialite ? '<div class="ou">' + echapper(c.specialite) + '</div>' : '') +
+            (o.note ? '<div class="motif texte-libre">' + echapper(o.note) + '</div>' : '') +
+          '</section>' +
+          '<div class="pages-ordo">' + o.pages.map(function (p, i) {
+            return estPdf(p)
+              ? '<a class="btn secondaire large" target="_blank" rel="noopener" href="' + urlImage(p.blob) + '">' + ICONE_DOC + 'Ouvrir le PDF' + (o.pages.length > 1 ? ' (page ' + (i + 1) + ')' : '') + '</a>'
+              : '<button type="button" class="page-ordo" data-page="' + i + '" aria-label="Voir la page ' + (i + 1) + ' en grand"><img src="' + urlImage(p.blob) + '" alt="Ordonnance, page ' + (i + 1) + '"></button>';
+          }).join('') + '</div>' +
+          '<p class="aide centre">Touchez une photo pour la voir en grand.</p>' +
+          '<div class="actions">' +
+            '<button type="button" class="btn large" id="envoyer">' + ICONE_PARTAGE + 'Envoyer ou enregistrer</button>' +
+            '<button type="button" class="btn secondaire large" id="modifier">' + ICONE_CRAYON + 'Modifier</button>' +
+            '<button type="button" class="btn danger large" id="supprimer">' + ICONE_POUBELLE + 'Supprimer</button>' +
+          '</div>';
+        ecran.querySelectorAll('[data-page]').forEach(function (b) {
+          b.addEventListener('click', function () { ouvrirVisionneuse(o.pages[+b.dataset.page].blob); });
+        });
+        document.getElementById('envoyer').addEventListener('click', function () { envoyerOrdonnance(o, c); });
+        document.getElementById('modifier').addEventListener('click', function () { location.hash = 'ordonnance-modifier-' + o.id; });
+        document.getElementById('supprimer').addEventListener('click', function () {
+          confirmer({
+            titre: 'Supprimer cette ordonnance ?',
+            texte: 'Ordonnance du ' + fmtJourComplet.format(versDate(o.date)) + (c ? ' (' + c.nom + ')' : '') + '. Cette suppression est définitive.',
+            oui: 'Oui, supprimer', non: 'Non, garder'
+          }).then(function (oui) {
+            if (!oui) return;
+            DB.supprimer('ordonnances', o.id).then(function () {
+              message('Ordonnance supprimée');
+              if (dejaNavigue) history.back(); else location.replace('#contacts');
+            });
+          });
+        });
+      });
+    });
+  }
+
+  /* Écran : ajout / modification d'une ordonnance */
+  function ecranFormulaireOrdonnance(id) {
+    entete(id ? 'Modifier l\'ordonnance' : 'Nouvelle ordonnance', true);
+    ongletActif('contacts');
+    var cle = id || 'nouvelle';
+    return Promise.all([id ? DB.lire('ordonnances', id) : Promise.resolve(null), DB.tout('contacts')]).then(function (res) {
+      if (id && !res[0]) { location.replace('#contacts'); return; }
+      var contacts = res[1].sort(trierParNom);
+
+      // Reprise du brouillon (retour après ajout d'un soignant), sinon ordonnance existante, sinon nouvelle.
+      if (!brouillon || brouillon.cle !== cle) {
+        var o = res[0];
+        var pre = ordonnanceAPreremplir || {};
+        brouillon = o
+          ? { cle: cle, profilId: profilDe(o), contactId: o.contactId, date: o.date, note: o.note || '', pages: o.pages.slice(), creeLe: o.creeLe }
+          : { cle: cle, profilId: pre.profilId || (filtre === 'p2' ? 'p2' : 'p1'), contactId: pre.contactId || '', date: pre.date || aujourdhui(), note: '', pages: [] };
+      }
+      ordonnanceAPreremplir = null;
+      if (dernierContactCree) {
+        var nouveau = contacts.filter(function (c) { return c.id === dernierContactCree; })[0];
+        if (nouveau) { brouillon.profilId = profilDe(nouveau); brouillon.contactId = nouveau.id; }
+        dernierContactCree = null;
+      }
+      var b = brouillon;
+
+      ecran.innerHTML =
+        '<form id="form" novalidate>' +
+        choixProfil(b.profilId, 'Pour qui ?') +
+        '<div class="champ" id="c-soignant"><label for="soignant">Soignant qui a fait l\'ordonnance</label>' +
+          '<select id="soignant" name="soignant"></select>' +
+          '<button type="button" class="lien" id="nouveau-soignant" style="justify-self:start;margin:0">Il n\'est pas dans la liste ? Ajouter un soignant</button></div>' +
+        '<div class="champ" id="c-date"><label for="date">Date de l\'ordonnance</label>' +
+          '<input type="date" id="date" name="date" value="' + echapper(b.date) + '"></div>' +
+        '<div class="champ" id="c-pages"><span class="lib">Photos de l\'ordonnance</span>' +
+          '<div class="vignettes" id="vignettes"></div>' +
+          '<p class="aide" id="traitement" hidden>Préparation de la photo…</p>' +
+          '<label class="btn large" for="photo">' + ICONE_PHOTO + 'Prendre en photo</label>' +
+          '<input type="file" id="photo" accept="image/*" capture="environment" class="cache">' +
+          '<label class="btn secondaire large" for="fichier">' + ICONE_DOC + 'Choisir une photo ou un PDF</label>' +
+          '<input type="file" id="fichier" accept="image/*,application/pdf" multiple class="cache">' +
+          '<span class="aide">Plusieurs pages ? Reprenez une photo pour chaque page. Posez l\'ordonnance à plat, bien éclairée.</span></div>' +
+        '<div class="champ"><label for="note">Note</label>' +
+          '<textarea id="note" name="note" placeholder="Ex. : traitement tension, 3 mois, renouvelable">' + echapper(b.note) + '</textarea></div>' +
+        '<div class="actions">' +
+          '<button type="submit" class="btn large">Enregistrer</button>' +
+          '<button type="button" class="btn secondaire large" id="annuler">Annuler</button>' +
+        '</div></form>';
+
+      var f = document.getElementById('form');
+      var choix = document.getElementById('soignant');
+
+      function remplirSoignants() {
+        var siens = contacts.filter(function (c) { return profilDe(c) === b.profilId; });
+        if (!siens.some(function (c) { return c.id === b.contactId; })) b.contactId = '';
+        choix.innerHTML = '<option value="">' + (siens.length ? '— Choisir le soignant —' : '(aucun contact pour ' + echapper(profil(b.profilId).prenom) + ')') + '</option>' +
+          siens.map(function (c) {
+            return '<option value="' + echapper(c.id) + '"' + (c.id === b.contactId ? ' selected' : '') + '>' + echapper(c.nom + (c.specialite ? ' — ' + c.specialite : '')) + '</option>';
+          }).join('');
+      }
+
+      function afficherPages() {
+        if (b.pages.length) {
+          var cp = document.getElementById('c-pages');
+          cp.classList.remove('invalide');
+          cp.querySelectorAll('.erreur').forEach(function (x) { x.remove(); });
+        }
+        document.getElementById('vignettes').innerHTML = b.pages.length
+          ? b.pages.map(function (p, i) {
+              return '<div class="vignette-page"><span class="vignette">' + vignette(p) + '</span>' +
+                '<button type="button" class="btn danger petit" data-retirer="' + i + '">Retirer</button></div>';
+            }).join('')
+          : '<p class="neant" style="margin:0">Aucune photo pour l\'instant.</p>';
+        document.querySelectorAll('[data-retirer]').forEach(function (x) {
+          x.addEventListener('click', function () { b.pages.splice(+x.dataset.retirer, 1); afficherPages(); });
+        });
+      }
+
+      function ajouterFichiers(liste) {
+        var fichiers = Array.prototype.slice.call(liste || []);
+        if (!fichiers.length) return;
+        var t = document.getElementById('traitement');
+        t.hidden = false;
+        fichiers.reduce(function (suite, fichier) {
+          return suite.then(function () {
+            return preparerFichier(fichier).then(function (page) { b.pages.push(page); })
+              .catch(function () { message('Ce fichier n\'est ni une photo ni un PDF.'); });
+          });
+        }, Promise.resolve()).then(function () { t.hidden = true; afficherPages(); });
+      }
+
+      remplirSoignants();
+      afficherPages();
+      f.querySelectorAll('input[name=profilId]').forEach(function (x) {
+        x.addEventListener('change', function () { b.profilId = x.value; remplirSoignants(); });
+      });
+      choix.addEventListener('change', function () { b.contactId = choix.value; });
+      f.elements.date.addEventListener('change', function () { b.date = f.elements.date.value; });
+      f.elements.note.addEventListener('input', function () { b.note = f.elements.note.value; });
+      ['photo', 'fichier'].forEach(function (nom) {
+        document.getElementById(nom).addEventListener('change', function (e) { ajouterFichiers(e.target.files); e.target.value = ''; });
+      });
+      document.getElementById('nouveau-soignant').addEventListener('click', function () {
+        contactAPreremplir = { profilId: b.profilId, pourOrdonnance: true };
+        location.hash = 'contact-nouveau';
+      });
+      document.getElementById('annuler').addEventListener('click', function () { brouillon = null; retour(); });
+
+      f.addEventListener('submit', function (e) {
+        e.preventDefault();
+        f.querySelectorAll('.erreur').forEach(function (x) { x.remove(); });
+        f.querySelectorAll('.invalide').forEach(function (x) { x.classList.remove('invalide'); });
+        var ok = true;
+        if (!b.contactId) { signalerErreur('soignant', 'Choisissez le soignant.'); ok = false; }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date)) { signalerErreur('date', 'Indiquez la date.'); ok = false; }
+        if (!b.pages.length) { signalerErreur('pages', 'Ajoutez au moins une photo.'); ok = false; }
+        if (!ok) { f.querySelector('.invalide').scrollIntoView({ block: 'center' }); return; }
+        var maintenant = new Date().toISOString();
+        var ordo = {
+          id: id || DB.nouvelId(), profilId: b.profilId, contactId: b.contactId, date: b.date, note: b.note.trim(),
+          pages: b.pages, creeLe: b.creeLe || maintenant, modifieLe: maintenant
+        };
+        DB.enregistrer('ordonnances', ordo).then(function () {
+          brouillon = null;
+          message(id ? 'Ordonnance modifiée' : 'Ordonnance enregistrée');
+          if (id && dejaNavigue) history.back();
+          else location.replace('#ordonnances-' + ordo.contactId);
+        }).catch(function () { message("Désolé, l'enregistrement a échoué. Le téléphone est peut-être plein."); });
+      });
     });
   }
 
@@ -797,10 +1201,11 @@
   function ecranFiche(id) {
     entete('Rendez-vous', true);
     ongletActif('rdv');
-    return Promise.all([DB.lire('rdv', id), DB.tout('contacts')]).then(function (res) {
+    return Promise.all([DB.lire('rdv', id), DB.tout('contacts'), DB.tout('ordonnances')]).then(function (res) {
       var r = res[0];
       if (!r) { location.replace('#rdv'); return; }
       var contact = contactDuRdv(r, res[1]);
+      var nbOrdoContact = contact ? (res[2] || []).filter(function (o) { return o.contactId === contact.id; }).length : 0;
       var pid = profilDe(r);
       var passe = r.date < aujourdhui();
       var docs = r.documents || [];
@@ -848,10 +1253,30 @@
           (!r.compteRendu && passe ? '<button type="button" class="btn secondaire large" id="ecrire-cr">' + ICONE_CRAYON + 'Écrire le compte rendu</button>' : '') +
         '</section>' +
 
+        '<section class="bloc"><h3>Ordonnances</h3>' +
+          (contact
+            ? '<button type="button" class="btn secondaire large" id="scanner-ordo">' + ICONE_PHOTO + 'Scanner une ordonnance</button>' +
+              (nbOrdoContact ? '<button type="button" class="btn secondaire large" id="voir-ordos">' + ICONE_DOC + 'Ordonnances de ' + echapper(contact.nom) + ' (' + nbOrdoContact + ')</button>' : '')
+            : '<p>Pour ranger les ordonnances de ce soignant, ajoutez-le d\'abord à vos contacts.</p>' +
+              '<button type="button" class="btn secondaire large" id="creer-contact">' + ICONE_PLUS + 'Ajouter à mes contacts</button>') +
+        '</section>' +
         '<div class="actions">' +
           '<button type="button" class="btn large" id="modifier">' + ICONE_CRAYON + 'Modifier</button>' +
           '<button type="button" class="btn danger large" id="supprimer">' + ICONE_POUBELLE + 'Supprimer</button>' +
         '</div>';
+
+      var bs = document.getElementById('scanner-ordo');
+      if (bs) bs.addEventListener('click', function () {
+        ordonnanceAPreremplir = { profilId: pid, contactId: contact.id, date: r.date <= aujourdhui() ? r.date : aujourdhui() };
+        location.hash = 'ordonnance-nouvelle';
+      });
+      var bv = document.getElementById('voir-ordos');
+      if (bv) bv.addEventListener('click', function () { location.hash = 'ordonnances-' + contact.id; });
+      var bc = document.getElementById('creer-contact');
+      if (bc) bc.addEventListener('click', function () {
+        contactAPreremplir = { profilId: pid, nom: r.medecin, specialite: r.specialite, adresse: r.adresse };
+        location.hash = 'contact-nouveau';
+      });
 
       ecran.querySelectorAll('[data-doc]').forEach(function (c) {
         c.addEventListener('change', function () {
@@ -1089,6 +1514,36 @@
 
   /* ---------- Exemples fictifs (pour essayer) ---------- */
 
+  // Dessine une fausse ordonnance (clairement marquée comme exemple) pour le Dr Lambert du profil 1.
+  function ajouterOrdonnanceExemple() {
+    return DB.tout('contacts').then(function (contacts) {
+      var c = contacts.filter(function (x) { return x.profilId === 'p1' && x.nom === 'Dr Sophie Lambert'; })[0];
+      if (!c) return;
+      var canvas = document.createElement('canvas');
+      canvas.width = 900; canvas.height = 1270;
+      var g = canvas.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, 900, 1270);
+      g.fillStyle = '#1d2b4a'; g.font = 'bold 40px sans-serif'; g.fillText('Dr Sophie Lambert', 60, 100);
+      g.font = '28px sans-serif'; g.fillText('Médecine générale', 60, 145); g.fillText('12 rue des Tilleuls, 69003 Lyon', 60, 185);
+      g.fillRect(60, 215, 780, 3);
+      g.font = '30px sans-serif'; g.fillText('Lyon, le ' + fmtJourComplet.format(versDate(decaler(aujourdhui(), -18))), 380, 290);
+      g.font = 'bold 34px sans-serif'; g.fillText('M. Jean (exemple)', 60, 380);
+      g.font = '32px sans-serif';
+      ['Paracétamol 1 g : 1 comprimé si douleur,', 'maximum 3 par jour, pendant 5 jours', '', 'Renouvelable 3 mois'].forEach(function (l, i) { g.fillText(l, 90, 500 + i * 52); });
+      g.save(); g.translate(450, 900); g.rotate(-0.3);
+      g.fillStyle = 'rgba(184,64,30,.35)'; g.font = 'bold 76px sans-serif'; g.textAlign = 'center'; g.fillText('EXEMPLE FICTIF', 0, 0);
+      g.restore();
+      return new Promise(function (resolve) { canvas.toBlob(resolve, 'image/jpeg', 0.85); }).then(function (blob) {
+        if (!blob) return;
+        var maintenant = new Date().toISOString();
+        return DB.enregistrer('ordonnances', {
+          id: 'exemple-ordo' + DB.nouvelId(), profilId: 'p1', contactId: c.id, date: decaler(aujourdhui(), -18),
+          note: 'Exemple fictif : traitement de 5 jours', pages: [{ type: 'image/jpeg', blob: blob }], creeLe: maintenant, modifieLe: maintenant
+        });
+      });
+    });
+  }
+
   function chargerExemples() {
     var j = aujourdhui();
     var exemples = [
@@ -1120,7 +1575,7 @@
         id: 'exemple-contact' + i + DB.nouvelId(), profilId: c.p, nom: c.nom, specialite: c.specialite,
         telephone: c.telephone, adresse: c.adresse, creeLe: maintenant, modifieLe: maintenant
       });
-    }))).then(function () {
+    }))).then(ajouterOrdonnanceExemple).then(function () {
       message('Exemples ajoutés');
       router();
     });
@@ -1130,6 +1585,8 @@
 
   function router() {
     if (fermerConfirmation) fermerConfirmation();
+    if (fermerVisionneuse) fermerVisionneuse();
+    libererImages();
     var h = location.hash.replace('#', '') || 'rdv';
     var rendu;
     if (!profilsConfigures) rendu = ecranProfils(true);
@@ -1140,6 +1597,10 @@
     else if (h === 'sauvegarde') rendu = ecranSauvegarde();
     else if (h === 'calendrier') rendu = ecranCalendrier();
     else if (h === 'contacts') rendu = ecranContacts();
+    else if (h === 'ordonnance-nouvelle') rendu = ecranFormulaireOrdonnance(null);
+    else if (h.indexOf('ordonnance-modifier-') === 0) rendu = ecranFormulaireOrdonnance(h.slice(20));
+    else if (h.indexOf('ordonnances-') === 0) rendu = ecranOrdonnancesContact(h.slice(12));
+    else if (h.indexOf('ordonnance-') === 0) rendu = ecranOrdonnance(h.slice(11));
     else if (h === 'contact-nouveau') rendu = ecranFormulaireContact(null);
     else if (h.indexOf('contact-') === 0) rendu = ecranFormulaireContact(h.slice(8));
     else rendu = ecranListe();

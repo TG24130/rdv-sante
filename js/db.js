@@ -2,10 +2,11 @@
  * Stockage des données sur le téléphone (IndexedDB).
  * Rien n'est envoyé sur Internet.
  *
- * Trois « tiroirs » (object stores) :
+ * Quatre « tiroirs » (object stores) :
  *   - rdv      : les rendez-vous
  *   - contacts : les médecins et professionnels (étape 4)
  *   - reglages : les 2 profils (prénom, couleur) et le filtre choisi
+ *   - ordonnances : ordonnances scannées (photos ou PDF), rangées par soignant
  *
  * Si le navigateur refuse IndexedDB (navigation privée, aperçu...),
  * on garde les données en mémoire et on affiche un avertissement.
@@ -14,10 +15,10 @@
   'use strict';
 
   var NOM_BASE = 'mes-rdv-sante';
-  var VERSION = 2; // 2 : ajout du tiroir « reglages » (profils)
-  var TIROIRS = ['rdv', 'contacts', 'reglages'];
+  var VERSION = 3; // 2 : tiroir « reglages » (profils) ; 3 : tiroir « ordonnances »
+  var TIROIRS = ['rdv', 'contacts', 'reglages', 'ordonnances'];
 
-  var memoire = { rdv: {}, contacts: {}, reglages: {} };
+  var memoire = { rdv: {}, contacts: {}, reglages: {}, ordonnances: {} };
   var basePromesse = null;
   var enMemoire = false;
 
@@ -63,7 +64,11 @@
     });
   }
 
-  function copie(objet) { return JSON.parse(JSON.stringify(objet)); }
+  // Copie indépendante (garde les photos, contrairement à JSON).
+  function copie(objet) {
+    if (typeof structuredClone === 'function') return structuredClone(objet);
+    return JSON.parse(JSON.stringify(objet));
+  }
 
   var DB = {
     pret: function () { return ouvrir().then(function () { return !enMemoire; }); },

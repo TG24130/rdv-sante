@@ -289,3 +289,29 @@ select:disabled { color: var(--encre-douce); background-color: var(--fond-doux);
 label.btn { cursor: pointer; }
 .cache { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
 label.btn:has(+ .cache:focus-visible) { outline: 3px solid #f0a020; outline-offset: 2px; }
+
+/* Ordonnances */
+.deux-boutons { display: grid; gap: 10px; }
+.bouton-ordo { grid-column: 1 / -1; }
+.carte-ordo {
+  display: grid; grid-template-columns: 84px minmax(0,1fr); gap: 14px; align-items: center; width: 100%;
+  text-align: left; font: inherit; color: inherit; cursor: pointer; background: #fff;
+  border: 2px solid var(--trait); border-radius: var(--rayon); padding: 10px 14px;
+}
+.vignette { width: 84px; height: 104px; border-radius: 8px; overflow: hidden; background: var(--fond-doux); border: 1px solid var(--trait); display: flex; align-items: center; justify-content: center; }
+.vignette img { width: 100%; height: 100%; object-fit: cover; }
+.vignette-pdf { display: flex; flex-direction: column; align-items: center; font-weight: 700; font-size: 15px; color: var(--rouge); }
+.vignette-pdf svg { width: 36px; height: 36px; fill: none; stroke: currentColor; stroke-width: 2; }
+.note-ordo { display: block; font-size: 17px; overflow-wrap: anywhere; }
+.vignettes { display: flex; flex-wrap: wrap; gap: 12px; }
+.vignette-page { display: grid; gap: 6px; justify-items: center; }
+.btn.petit { min-height: 44px; font-size: 16px; padding: 0 12px; }
+.pages-ordo { display: grid; gap: 14px; margin: 16px 0 6px; }
+.page-ordo { padding: 0; border: 2px solid var(--trait); border-radius: 12px; overflow: hidden; background: #fff; cursor: zoom-in; display: block; width: 100%; }
+.page-ordo img { display: block; width: 100%; height: auto; }
+.visionneuse { position: fixed; inset: 0; z-index: 40; background: #0b0f17; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); }
+.visionneuse-barre { display: flex; justify-content: flex-end; gap: 10px; padding: 10px 12px; }
+.visionneuse-image { flex: 1; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 0 8px 16px; }
+.visionneuse-image img { max-width: 100%; height: auto; background: #fff; }
+.visionneuse.agrandi .visionneuse-image { justify-content: flex-start; }
+.visionneuse.agrandi .visionneuse-image img { max-width: none; width: 220%; }

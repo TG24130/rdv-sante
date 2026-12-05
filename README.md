@@ -14,6 +14,7 @@ puis ouvrir http://localhost:8000.
 3. [x] Calendrier (mois, lundi en premier, couleurs des profils)
 4. [x] Contacts (un carnet par profil, bouton Appeler, lien avec les rendez-vous)
 5. [x] Rappels (.ics, alerte la veille) et sauvegarde (export / import JSON)
+5 bis. [x] Ordonnances par profil : photo ou PDF, historique par soignant
 6. [ ] Installation sur le téléphone (hors connexion)
 
 ## Fichiers
@@ -22,6 +23,6 @@ puis ouvrir http://localhost:8000.
 |---|---|
 | `index.html` | La page, l'en-tête et la barre du bas |
 | `css/app.css` | L'apparence (gros caractères, contraste) |
-| `js/db.js` | L'enregistrement des données sur le téléphone |
+| `js/db.js` | L'enregistrement des données sur le téléphone (rendez-vous, contacts, ordonnances) |
 | `js/app.js` | Les écrans et leur fonctionnement |
 | `fonts/` | Police Atkinson Hyperlegible (licence SIL OFL), embarquée pour le hors connexion |
