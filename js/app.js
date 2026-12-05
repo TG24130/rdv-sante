@@ -289,7 +289,7 @@
         html += '<details class="passes"><summary>Rendez-vous passés (' + passes.length + ')</summary>' +
           grouperParMois(passes, true) + '</details>';
       }
-      html += '<p style="text-align:center;margin-top:28px"><button type="button" class="lien" id="prenoms">Sauvegarde et profils</button></p>';
+      html += '<p style="text-align:center;margin-top:28px"><button type="button" class="lien" id="prenoms">Sauvegarde, installation et profils</button></p>';
 
       ecran.innerHTML = html;
       document.getElementById('ajouter').addEventListener('click', function () { location.hash = 'nouveau'; });
@@ -799,7 +799,7 @@
   }
 
   function ecranSauvegarde() {
-    entete('Sauvegarde', true);
+    entete('Sauvegarde et réglages', true);
     ongletActif('rdv');
     // Le fichier est préparé dès l'ouverture : sur iPhone, le partage doit partir aussitôt le bouton touché.
     var exportPret = null;
@@ -821,6 +821,7 @@
           '<label class="btn secondaire large" for="fichier-import">Choisir le fichier…</label>' +
           '<input type="file" id="fichier-import" accept=".json,application/json" class="cache">' +
         '</section>' +
+        blocInstallation() +
         '<section class="bloc"><h2 class="titre-section">Profils</h2>' +
           '<p>' + echapper(profils[0].prenom) + ' et ' + echapper(profils[1].prenom) + '</p>' +
           '<button type="button" class="btn secondaire large" id="prenoms">Modifier les prénoms</button>' +
@@ -849,6 +850,12 @@
         if (f) importer(f);
       });
       document.getElementById('prenoms').addEventListener('click', function () { location.hash = 'profils'; });
+      var bi = document.getElementById('installer');
+      if (bi) bi.addEventListener('click', function () {
+        if (!invitationInstallation) return;
+        invitationInstallation.prompt();
+        invitationInstallation.userChoice.then(function () { invitationInstallation = null; bi.hidden = true; });
+      });
     });
   }
 
@@ -1606,6 +1613,39 @@
     else rendu = ecranListe();
     window.scrollTo(0, 0);
     return rendu;
+  }
+
+  /* ---------- Installation sur le téléphone ---------- */
+
+  var invitationInstallation = null;   // fournie par Chrome sur Android
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    invitationInstallation = e;
+    var b = document.getElementById('installer');
+    if (b) b.hidden = false;
+  });
+  window.addEventListener('appinstalled', function () { invitationInstallation = null; message('Application installée'); });
+
+  function estInstallee() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  }
+
+  function blocInstallation() {
+    if (estInstallee()) return '<section class="bloc"><h2 class="titre-section">Installation</h2><p>L\'application est installée sur ce téléphone ✓</p></section>';
+    var iphone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && 'ontouchend' in document);
+    return '<section class="bloc"><h2 class="titre-section">Installer sur l\'écran d\'accueil</h2>' +
+      '<p>L\'application aura sa propre icône et fonctionnera sans Internet.</p>' +
+      '<button type="button" class="btn large" id="installer"' + (invitationInstallation ? '' : ' hidden') + '>Installer l\'application</button>' +
+      (iphone
+        ? '<ol class="etapes"><li>Ouvrez cette page dans <strong>Safari</strong>.</li><li>Touchez le bouton <strong>Partager</strong> (carré avec une flèche vers le haut).</li>' +
+          '<li>Choisissez <strong>« Sur l\'écran d\'accueil »</strong>, puis <strong>Ajouter</strong>.</li></ol>'
+        : '<ol class="etapes"><li>Ouvrez cette page dans <strong>Chrome</strong>.</li><li>Touchez le menu <strong>⋮</strong> en haut à droite.</li>' +
+          '<li>Choisissez <strong>« Installer l\'application »</strong> ou <strong>« Ajouter à l\'écran d\'accueil »</strong>.</li></ol>') +
+      '</section>';
+  }
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(function () {});
   }
 
   window.addEventListener('hashchange', function () {

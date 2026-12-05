@@ -315,3 +315,5 @@ label.btn:has(+ .cache:focus-visible) { outline: 3px solid #f0a020; outline-offs
 .visionneuse-image img { max-width: 100%; height: auto; background: #fff; }
 .visionneuse.agrandi .visionneuse-image { justify-content: flex-start; }
 .visionneuse.agrandi .visionneuse-image img { max-width: none; width: 220%; }
+
+.etapes { margin: 0; padding-left: 26px; display: grid; gap: 8px; }

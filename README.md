@@ -15,7 +15,7 @@ puis ouvrir http://localhost:8000.
 4. [x] Contacts (un carnet par profil, bouton Appeler, lien avec les rendez-vous)
 5. [x] Rappels (.ics, alerte la veille) et sauvegarde (export / import JSON)
 5 bis. [x] Ordonnances par profil : photo ou PDF, historique par soignant
-6. [ ] Installation sur le téléphone (hors connexion)
+6. [x] Installation sur le téléphone (hors connexion) : https://tg24130.github.io/rdv-sante/
 
 ## Fichiers
 
@@ -25,4 +25,7 @@ puis ouvrir http://localhost:8000.
 | `css/app.css` | L'apparence (gros caractères, contraste) |
 | `js/db.js` | L'enregistrement des données sur le téléphone (rendez-vous, contacts, ordonnances) |
 | `js/app.js` | Les écrans et leur fonctionnement |
+| `manifest.webmanifest` | Nom, icônes et couleurs de l'appli installée |
+| `sw.js` | Fonctionnement hors connexion (augmenter `VERSION` à chaque publication) |
+| `icons/` | Icônes de l'écran d'accueil |
 | `fonts/` | Police Atkinson Hyperlegible (licence SIL OFL), embarquée pour le hors connexion |
