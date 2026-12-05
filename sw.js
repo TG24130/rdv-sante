@@ -11,7 +11,7 @@
  *
  * À chaque nouvelle version publiée, augmenter VERSION.
  */
-var VERSION = 'rdv-sante-v1';
+var VERSION = 'rdv-sante-v2';
 var FICHIERS = [
   './',
   'index.html',

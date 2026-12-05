@@ -8,6 +8,7 @@
  *   #modifier-ID    formulaire de modification
  *   #profils        prénoms des deux profils
  *   #sauvegarde     export / import des données
+ *   #agenda-commun  échange des rendez-vous avec un autre téléphone
  *   #ordonnances-ID (contact) / #ordonnance-ID / #ordonnance-nouvelle / #ordonnance-modifier-ID
  *   #calendrier     calendrier du mois
  *   #contacts       carnet de contacts (un par profil)
@@ -38,7 +39,10 @@
   function profilDe(r) { return r.profilId === 'p2' ? 'p2' : 'p1'; } // anciens rdv sans profil → p1
 
   function chargerReglages() {
-    return Promise.all([DB.lire('reglages', 'profils'), DB.lire('reglages', 'filtre'), DB.lire('reglages', 'sauvegarde')]).then(function (res) {
+    return Promise.all([DB.lire('reglages', 'profils'), DB.lire('reglages', 'filtre'), DB.lire('reglages', 'sauvegarde'),
+      DB.lire('reglages', 'supprimes'), DB.lire('reglages', 'echange')]).then(function (res) {
+      if (res[3] && Array.isArray(res[3].ids)) supprimes = res[3].ids;
+      if (res[4]) dernierEchange = { envoye: res[4].envoye || '', recu: res[4].recu || '' };
       if (res[2] && res[2].le) derniereSauvegarde = res[2].le;
       if (res[0] && res[0].liste) { profils = res[0].liste; profilsConfigures = true; }
       if (res[1] && /^(tous|p1|p2)$/.test(res[1].valeur)) filtre = res[1].valeur;
@@ -151,7 +155,21 @@
 
   var fermerConfirmation = null;
 
+  // Oui / Non. Renvoie true ou false.
   function confirmer(options) {
+    return choisir({
+      titre: options.titre, texte: options.texte, defaut: 'non',
+      boutons: [{ r: 'oui', texte: options.oui, classe: 'danger-plein' }, { r: 'non', texte: options.non, classe: 'secondaire' }]
+    }).then(function (r) { return r === 'oui'; });
+  }
+
+  // Information simple avec un seul bouton.
+  function informer(titreBoite, texte) {
+    return choisir({ titre: titreBoite, texte: texte, defaut: 'ok', boutons: [{ r: 'ok', texte: "D'accord", classe: '' }] });
+  }
+
+  // Fenêtre avec plusieurs choix. Renvoie la valeur du bouton touché, ou null si on ferme.
+  function choisir(options) {
     return new Promise(function (resolve) {
       var fond = document.createElement('div');
       fond.className = 'voile';
@@ -159,10 +177,9 @@
         '<div class="boite" role="alertdialog" aria-modal="true" aria-labelledby="boite-titre" aria-describedby="boite-texte">' +
         '<h2 id="boite-titre">' + echapper(options.titre) + '</h2>' +
         '<p id="boite-texte">' + echapper(options.texte) + '</p>' +
-        '<div class="actions">' +
-        '<button type="button" class="btn danger-plein large" data-r="oui">' + echapper(options.oui) + '</button>' +
-        '<button type="button" class="btn secondaire large" data-r="non">' + echapper(options.non) + '</button>' +
-        '</div></div>';
+        '<div class="actions">' + options.boutons.map(function (b) {
+          return '<button type="button" class="btn large ' + b.classe + '" data-r="' + b.r + '">' + echapper(b.texte) + '</button>';
+        }).join('') + '</div></div>';
       var avant = document.activeElement;
       function fermer(reponse) {
         document.removeEventListener('keydown', clavier);
@@ -171,16 +188,16 @@
         if (avant && avant.focus) avant.focus();
         resolve(reponse);
       }
-      function clavier(e) { if (e.key === 'Escape') fermer(false); }
+      function clavier(e) { if (e.key === 'Escape') fermer(null); }
       fond.addEventListener('click', function (e) {
-        if (e.target === fond) fermer(false);
+        if (e.target === fond) fermer(null);
         var b = e.target.closest('[data-r]');
-        if (b) fermer(b.dataset.r === 'oui');
+        if (b) fermer(b.dataset.r);
       });
       document.addEventListener('keydown', clavier);
       document.body.appendChild(fond);
-      fermerConfirmation = function () { fermer(false); };
-      fond.querySelector('[data-r="non"]').focus();   // par prudence : « Non » sélectionné
+      fermerConfirmation = function () { fermer(null); };
+      fond.querySelector('[data-r="' + options.defaut + '"]').focus();   // par prudence : choix le moins risqué sélectionné
     });
   }
 
@@ -244,12 +261,14 @@
           '<p>Ajoutez votre premier rendez-vous médical.</p>' +
           '<button type="button" class="btn large" id="ajouter">' + ICONE_PLUS + 'Ajouter un rendez-vous</button>' +
           '<button type="button" class="btn secondaire large" id="exemples">Essayer avec des exemples</button>' +
+          '<button type="button" class="lien" id="recevoir">Recevoir les rendez-vous d\'un autre téléphone</button><br>' +
           '<button type="button" class="lien" id="recuperer">Nouveau téléphone ? Récupérer une sauvegarde</button><br>' +
           '<button type="button" class="lien" id="prenoms">Prénoms des profils : ' + echapper(profils[0].prenom) + ' et ' + echapper(profils[1].prenom) + '</button>' +
           '</div>';
         document.getElementById('ajouter').addEventListener('click', function () { location.hash = 'nouveau'; });
         document.getElementById('exemples').addEventListener('click', chargerExemples);
         document.getElementById('recuperer').addEventListener('click', function () { location.hash = 'sauvegarde'; });
+        document.getElementById('recevoir').addEventListener('click', function () { location.hash = 'agenda-commun'; });
         document.getElementById('prenoms').addEventListener('click', function () { location.hash = 'profils'; });
         return;
       }
@@ -289,11 +308,13 @@
         html += '<details class="passes"><summary>Rendez-vous passés (' + passes.length + ')</summary>' +
           grouperParMois(passes, true) + '</details>';
       }
-      html += '<p style="text-align:center;margin-top:28px"><button type="button" class="lien" id="prenoms">Sauvegarde, installation et profils</button></p>';
+      html += '<button type="button" class="btn secondaire large" id="agenda-commun" style="margin-top:28px">' + ICONE_PARTAGE + 'Agenda commun : échanger les rendez-vous</button>' +
+        '<p style="text-align:center;margin-top:12px"><button type="button" class="lien" id="prenoms">Sauvegarde, installation et profils</button></p>';
 
       ecran.innerHTML = html;
       document.getElementById('ajouter').addEventListener('click', function () { location.hash = 'nouveau'; });
       document.getElementById('prenoms').addEventListener('click', function () { location.hash = 'sauvegarde'; });
+      document.getElementById('agenda-commun').addEventListener('click', function () { location.hash = 'agenda-commun'; });
       var rs = document.getElementById('rappel-sauvegarde');
       if (rs) rs.addEventListener('click', function () { location.hash = 'sauvegarde'; });
       ecran.querySelectorAll('[data-filtre]').forEach(function (b) {
@@ -392,7 +413,8 @@
           profils.map(function (pr) { return '<span><span class="pastille" style="--c:' + COULEURS[pr.id] + '"></span>' + echapper(pr.prenom) + '</span>'; }).join('') +
           '<span><span class="rond-auj"></span>Aujourd\'hui</span>' +
         '</div>' +
-        detail;
+        detail +
+        '<button type="button" class="btn secondaire large" id="agenda-commun" style="margin-top:20px">' + ICONE_PARTAGE + 'Agenda commun : échanger les rendez-vous</button>';
 
       ecran.querySelectorAll('[data-filtre]').forEach(function (b) {
         b.addEventListener('click', function () { choisirFiltre(b.dataset.filtre, ecranCalendrier); });
@@ -413,6 +435,7 @@
       ecran.querySelectorAll('.detail-jour [data-id]').forEach(function (b) {
         b.addEventListener('click', function () { location.hash = 'fiche-' + b.dataset.id; });
       });
+      document.getElementById('agenda-commun').addEventListener('click', function () { location.hash = 'agenda-commun'; });
       var aj = document.getElementById('ajouter-jour');
       if (aj) aj.addEventListener('click', function () { dateAPreremplir = jourChoisi; location.hash = 'nouveau'; });
     });
@@ -772,6 +795,10 @@
   function importer(fichier) {
     var lecteur = new FileReader();
     lecteur.onload = function () {
+      if (/"type"\s*:\s*"agenda"/.test(lecteur.result.slice(0, 200))) {
+        message('Ce fichier contient seulement des rendez-vous : ouvrez « Agenda commun » pour le recevoir.');
+        return;
+      }
       var d = lireSauvegarde(lecteur.result);
       if (!d) { message("Ce fichier n'est pas une sauvegarde de l'application."); return; }
       var date = d.exporteLe && !isNaN(new Date(d.exporteLe)) ? ' du ' + fmtJourComplet.format(new Date(d.exporteLe)) : '';
@@ -1193,6 +1220,205 @@
     });
   }
 
+  /* ---------- Agenda commun : échange des rendez-vous entre deux téléphones ---------- */
+  /*
+   * Chaque téléphone garde ses données. Pour avoir un agenda commun, on s'envoie
+   * un fichier ne contenant QUE les rendez-vous (par AirDrop, Messages…), et le
+   * téléphone qui le reçoit les AJOUTE aux siens :
+   *  - rendez-vous absent : ajouté ;
+   *  - déjà présent (même identifiant, ou même personne + date + heure + médecin) :
+   *    on garde la version modifiée le plus récemment ;
+   *  - supprimé sur l'autre téléphone : supprimé ici aussi (liste des suppressions
+   *    gardée dans les réglages) ;
+   *  - rien d'autre n'est effacé ; contacts et ordonnances ne sont pas concernés.
+   * Les profils sont reconnus par leur prénom (si l'autre téléphone les a mis dans l'autre ordre).
+   */
+
+  var supprimes = [];          // identifiants des rendez-vous supprimés sur ce téléphone
+  var dernierEchange = {};     // { envoye: date ISO, recu: date ISO }
+
+  function noterSuppression(id) {
+    if (supprimes.indexOf(id) < 0) supprimes.push(id);
+    supprimes = supprimes.slice(-1000);
+    return DB.enregistrer('reglages', { id: 'supprimes', ids: supprimes });
+  }
+
+  function noterEchange(sens) {
+    dernierEchange[sens] = new Date().toISOString();
+    return DB.enregistrer('reglages', { id: 'echange', envoye: dernierEchange.envoye || '', recu: dernierEchange.recu || '' });
+  }
+
+  function normaliser(t) {
+    return String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  }
+
+  function cleRdv(r) { return profilDe(r) + '|' + r.date + '|' + (r.heure || '') + '|' + normaliser(r.medecin); }
+
+  function contenuAgenda() {
+    return DB.tout('rdv').then(function (rdv) {
+      return JSON.stringify({
+        application: 'mes-rdv-sante', type: 'agenda', format: 1, exporteLe: new Date().toISOString(),
+        profils: profils, rdv: rdv, supprimes: supprimes
+      });
+    });
+  }
+
+  // Lit un fichier d'agenda (ou une sauvegarde complète, dont on ne prend que les rendez-vous).
+  function lireAgenda(texte) {
+    var d;
+    try { d = JSON.parse(texte); } catch (e) { return null; }
+    if (!d || d.application !== 'mes-rdv-sante' || !Array.isArray(d.rdv)) return null;
+    var propre = lireSauvegarde(JSON.stringify({ application: 'mes-rdv-sante', rdv: d.rdv, contacts: [], ordonnances: [], profils: d.profils }));
+    if (!propre) return null;
+    propre.supprimes = (Array.isArray(d.supprimes) ? d.supprimes : []).map(chaine).filter(Boolean);
+    return propre;
+  }
+
+  // Correspondance des profils du fichier vers ceux de ce téléphone, d'après les prénoms.
+  function correspondanceProfils(profilsFichier) {
+    var r = { p1: 'p1', p2: 'p2', inverse: false, inconnus: false };
+    if (!profilsFichier) return r;
+    var f1 = normaliser(profilsFichier[0].prenom), f2 = normaliser(profilsFichier[1].prenom);
+    var l1 = normaliser(profils[0].prenom), l2 = normaliser(profils[1].prenom);
+    if (f1 !== f2 && f1 === l2 && f2 === l1) { r.p1 = 'p2'; r.p2 = 'p1'; r.inverse = true; }
+    else if (f1 !== l1 && f2 !== l2 && f1 !== l2 && f2 !== l1) r.inconnus = true;
+    return r;
+  }
+
+  function fusionnerAgenda(d) {
+    var corr = correspondanceProfils(d.profils);
+    return Promise.all([DB.tout('rdv'), DB.tout('contacts')]).then(function (res) {
+      var bilan = { ajoutes: 0, misAJour: 0, supprimes: 0, dejaLa: 0, corr: corr };
+      var ecritures = [];
+      var parId = {}, parCle = {};
+      res[0].forEach(function (r) { parId[r.id] = r; parCle[cleRdv(r)] = r; });
+      var contactsIci = {};
+      res[1].forEach(function (c) { contactsIci[c.id] = true; });
+
+      // 1. Suppressions faites sur l'autre téléphone
+      d.supprimes.forEach(function (id) {
+        if (parId[id]) {
+          delete parCle[cleRdv(parId[id])];
+          delete parId[id];
+          ecritures.push(DB.supprimer('rdv', id));
+          bilan.supprimes++;
+        }
+        if (supprimes.indexOf(id) < 0) supprimes.push(id);
+      });
+
+      // 2. Ajouts et modifications
+      d.rdv.forEach(function (r0) {
+        if (supprimes.indexOf(r0.id) >= 0) return;          // supprimé ici ou là-bas : on ne le fait pas revenir
+        var r = Object.assign({}, r0, {
+          profilId: corr[profilDe(r0)],
+          contactId: contactsIci[r0.contactId] ? r0.contactId : ''   // les contacts ne sont pas échangés
+        });
+        var local = parId[r.id] || parCle[cleRdv(r)];
+        if (!local) {
+          ecritures.push(DB.enregistrer('rdv', r));
+          parId[r.id] = r; parCle[cleRdv(r)] = r;
+          bilan.ajoutes++;
+        } else if (String(r.modifieLe || '') > String(local.modifieLe || '')) {
+          var maj = Object.assign({}, r, { id: local.id, creeLe: local.creeLe || r.creeLe, contactId: r.contactId || local.contactId || '' });
+          ecritures.push(DB.enregistrer('rdv', maj));
+          parId[local.id] = maj; parCle[cleRdv(maj)] = maj;
+          bilan.misAJour++;
+        } else {
+          bilan.dejaLa++;
+        }
+      });
+      supprimes = supprimes.slice(-1000);
+      ecritures.push(DB.enregistrer('reglages', { id: 'supprimes', ids: supprimes }));
+      return Promise.all(ecritures).then(function () { return bilan; });
+    });
+  }
+
+  function texteBilanAgenda(b, d) {
+    var lignes = [];
+    lignes.push(b.ajoutes ? b.ajoutes + ' rendez-vous ajouté' + (b.ajoutes > 1 ? 's' : '') : 'Aucun nouveau rendez-vous');
+    if (b.misAJour) lignes.push(b.misAJour + ' mis à jour');
+    if (b.supprimes) lignes.push(b.supprimes + ' supprimé' + (b.supprimes > 1 ? 's' : '') + ' (effacé' + (b.supprimes > 1 ? 's' : '') + ' sur l\'autre téléphone)');
+    if (b.dejaLa) lignes.push(b.dejaLa + ' déjà à jour');
+    var texte = lignes.join(', ') + '.';
+    if (b.corr.inconnus && d.profils) {
+      texte += ' Attention : les prénoms du fichier (' + d.profils[0].prenom + ' et ' + d.profils[1].prenom +
+        ') ne sont pas ceux de ce téléphone. Les rendez-vous de « ' + d.profils[0].prenom + ' » ont été mis chez ' + profils[0].prenom +
+        ' et ceux de « ' + d.profils[1].prenom + ' » chez ' + profils[1].prenom + '.';
+    }
+    return texte;
+  }
+
+  function texteDate(iso, vide) {
+    if (!iso) return vide;
+    var n = joursDepuis(iso);
+    return n === 0 ? "aujourd'hui" : n === 1 ? 'hier' : 'il y a ' + n + ' jours';
+  }
+
+  function ecranAgendaCommun() {
+    entete('Agenda commun', true);
+    ongletActif('rdv');
+    var fichierPret = null;
+    var preparation = contenuAgenda().then(function (t) { fichierPret = t; return t; });
+    function obtenir() { return fichierPret ? Promise.resolve(fichierPret) : preparation; }
+    var nomFichier = 'agenda-rdv-sante-' + aujourdhui() + '.json';
+    var partage = peutPartagerFichier();
+
+    ecran.innerHTML =
+      '<p class="intro">Pour voir les rendez-vous de vous deux sur chaque téléphone, échangez-les de temps en temps : ' +
+      'chacun envoie ses rendez-vous à l\'autre. Ils s\'<strong>ajoutent</strong> à ceux qui sont déjà là, rien n\'est effacé. ' +
+      'Les modifications et les suppressions sont aussi transmises.</p>' +
+      '<section class="bloc"><h2 class="titre-section">1. Envoyer mes rendez-vous</h2>' +
+        '<p>Choisissez <strong>AirDrop</strong> puis l\'autre iPhone (ou Messages).</p>' +
+        (partage
+          ? '<button type="button" class="btn large" id="envoyer-agenda">' + ICONE_PARTAGE + 'Envoyer mes rendez-vous</button>'
+          : '<button type="button" class="btn large" id="enregistrer-agenda">' + ICONE_PARTAGE + 'Enregistrer le fichier à envoyer</button>') +
+        '<p class="aide">Dernier envoi : ' + echapper(texteDate(dernierEchange.envoye, 'jamais')) + '.</p>' +
+      '</section>' +
+      '<section class="bloc"><h2 class="titre-section">2. Recevoir des rendez-vous</h2>' +
+        '<p>Sur l\'iPhone qui reçoit : acceptez l\'AirDrop (le fichier va dans l\'app <strong>Fichiers</strong>, dossier Téléchargements), ' +
+        'puis touchez ce bouton et choisissez le fichier.</p>' +
+        '<label class="btn secondaire large" for="fichier-agenda">' + ICONE_DOC + 'Recevoir des rendez-vous…</label>' +
+        '<input type="file" id="fichier-agenda" accept=".json,application/json" class="cache">' +
+        '<p class="aide">Dernière réception : ' + echapper(texteDate(dernierEchange.recu, 'jamais')) + '.</p>' +
+      '</section>' +
+      '<section class="bloc"><h2 class="titre-section">Bon à savoir</h2>' +
+        '<ul class="etapes">' +
+        '<li>Donnez les <strong>mêmes prénoms</strong> aux deux profils sur les deux téléphones (actuellement : ' + echapper(profils[0].prenom) + ' et ' + echapper(profils[1].prenom) + ').</li>' +
+        '<li>Seuls les rendez-vous sont échangés : chacun garde ses contacts et ses ordonnances.</li>' +
+        '<li>Pour être à jour des deux côtés, faites l\'échange <strong>dans les deux sens</strong>.</li>' +
+        '</ul></section>';
+
+    function apresEnvoi() { noterEchange('envoye'); }
+    var be = document.getElementById('envoyer-agenda');
+    if (be) be.addEventListener('click', function () {
+      obtenir().then(function (t) { return partager(nomFichier, t, 'application/json'); }).then(apresEnvoi).catch(function (err) {
+        if (!err || err.name !== 'AbortError') message("L'envoi n'a pas pu se faire.");
+      });
+    });
+    var bf = document.getElementById('enregistrer-agenda');
+    if (bf) bf.addEventListener('click', function () {
+      obtenir().then(function (t) { telecharger(nomFichier, t, 'application/json'); message('Fichier enregistré'); apresEnvoi(); });
+    });
+    document.getElementById('fichier-agenda').addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      var lecteur = new FileReader();
+      lecteur.onload = function () {
+        var d = lireAgenda(lecteur.result);
+        if (!d) { message("Ce fichier ne contient pas de rendez-vous de l'application."); return; }
+        fusionnerAgenda(d).then(function (bilan) {
+          noterEchange('recu');
+          return informer('Rendez-vous reçus', texteBilanAgenda(bilan, d));
+        }).then(function () { location.hash = 'rdv'; })
+          .catch(function () { message('Désolé, la réception a échoué.'); });
+      };
+      lecteur.onerror = function () { message('Impossible de lire ce fichier.'); };
+      lecteur.readAsText(f);
+    });
+    return Promise.resolve();
+  }
+
   /* ---------- Écran : fiche d'un rendez-vous ---------- */
 
   function lienItineraire(adresse) {
@@ -1309,6 +1535,8 @@
         }).then(function (oui) {
           if (!oui) return;
           DB.supprimer('rdv', r.id).then(function () {
+            return noterSuppression(r.id);   // pour que la suppression passe aussi sur l'autre téléphone
+          }).then(function () {
             message('Rendez-vous supprimé');
             location.replace('#rdv');
           });
@@ -1602,6 +1830,7 @@
     else if (h.indexOf('modifier-') === 0) rendu = ecranFormulaire(h.slice(9));
     else if (h === 'profils') rendu = ecranProfils(false);
     else if (h === 'sauvegarde') rendu = ecranSauvegarde();
+    else if (h === 'agenda-commun') rendu = ecranAgendaCommun();
     else if (h === 'calendrier') rendu = ecranCalendrier();
     else if (h === 'contacts') rendu = ecranContacts();
     else if (h === 'ordonnance-nouvelle') rendu = ecranFormulaireOrdonnance(null);
