@@ -459,9 +459,33 @@
       })[0] || null;
   }
 
-  function boutonAppeler(c) {
-    if (!c.telephone || !numeroAppel(c.telephone)) return '';
-    return '<a class="btn large appeler" href="tel:' + echapper(numeroAppel(c.telephone)) + '">' + ICONE_TEL + 'Appeler ' + echapper(c.telephone) + '</a>';
+  var ICONE_MAIL = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M3.5 7l8.5 6 8.5-6"/></svg>';
+
+  // Lieux d'exercice d'un soignant : le principal, et un 2e s'il est rempli.
+  function lieux(c) {
+    var deux = !!(c.adresse2 || c.telephone2);
+    var l = [{ n: 1, nom: c.nomLieu1 || (deux ? 'Lieu principal' : ''), adresse: c.adresse || '', telephone: c.telephone || '' }];
+    if (deux) l.push({ n: 2, nom: c.nomLieu2 || '2e lieu', adresse: c.adresse2 || '', telephone: c.telephone2 || '' });
+    return l;
+  }
+
+  // Lieu correspondant à une adresse (celle d'un rendez-vous), sinon le lieu principal.
+  function lieuPourAdresse(c, adresse) {
+    var a = normaliser(adresse);
+    var l = lieux(c);
+    return l.filter(function (x) { return a && normaliser(x.adresse) === a; })[0] || l[0];
+  }
+
+  function boutonAppeler(tel, libelle) {
+    if (!tel || !numeroAppel(tel)) return '';
+    return '<a class="btn large appeler" href="tel:' + echapper(numeroAppel(tel)) + '">' + ICONE_TEL +
+      '<span>Appeler ' + echapper(tel) + (libelle ? '<small>' + echapper(libelle) + '</small>' : '') + '</span></a>';
+  }
+
+  function boutonEmail(email) {
+    if (!email) return '';
+    return '<a class="btn secondaire large" href="mailto:' + echapper(email) + '">' + ICONE_MAIL +
+      '<span>Écrire un e-mail<small>' + echapper(email) + '</small></span></a>';
   }
 
   function carteContact(c, nbOrdo) {
@@ -469,10 +493,16 @@
     return '<li class="contact" style="--c:' + COULEURS[pid] + '">' +
       '<div class="contact-tete"><div><h3>' + echapper(c.nom) + '</h3>' +
       (c.specialite ? '<div class="sp">' + echapper(c.specialite) + '</div>' : '') + '</div>' + badgeProfil(pid) + '</div>' +
-      (c.adresse ? '<p class="texte-libre">' + echapper(c.adresse) + '</p>' : '') +
-      (c.telephone ? boutonAppeler(c) : '<p class="neant">Pas de numéro noté.</p>') +
+      lieux(c).map(function (l, i, tous) {
+        return '<div class="lieu' + (tous.length > 1 ? ' plusieurs' : '') + '">' +
+          (tous.length > 1 ? '<h4>' + echapper(l.nom) + '</h4>' : '') +
+          (l.adresse ? '<p class="texte-libre">' + echapper(l.adresse) + '</p>' : '') +
+          (l.telephone ? boutonAppeler(l.telephone) : (tous.length > 1 || !c.email ? '<p class="neant">Pas de numéro noté.</p>' : '')) +
+          (l.adresse ? '<a class="btn secondaire large" target="_blank" rel="noopener" href="' + echapper(lienItineraire(l.adresse)) + '">' + ICONE_CARTE + 'Itinéraire</a>' : '') +
+          '</div>';
+      }).join('') +
+      boutonEmail(c.email) +
       '<div class="contact-actions">' +
-        (c.adresse ? '<a class="btn secondaire" target="_blank" rel="noopener" href="' + echapper(lienItineraire(c.adresse)) + '">' + ICONE_CARTE + 'Itinéraire</a>' : '') +
         '<button type="button" class="btn secondaire" data-modifier="' + echapper(c.id) + '">' + ICONE_CRAYON + 'Modifier</button>' +
         '<button type="button" class="btn secondaire bouton-ordo" data-ordonnances="' + echapper(c.id) + '">' + ICONE_DOC + 'Ordonnances (' + (nbOrdo || 0) + ')</button>' +
       '</div></li>';
@@ -517,7 +547,8 @@
     ongletActif('contacts');
     return (id ? DB.lire('contacts', id) : Promise.resolve(null)).then(function (c) {
       if (id && !c) { location.replace('#contacts'); return; }
-      c = c || { profilId: filtre === 'p2' ? 'p2' : 'p1', nom: '', specialite: '', telephone: '', adresse: '' };
+      c = c || { profilId: filtre === 'p2' ? 'p2' : 'p1', nom: '', specialite: '', telephone: '', adresse: '', email: '' };
+      var aDeuxLieux = !!(c.adresse2 || c.telephone2 || c.nomLieu2);
       var pourOrdonnance = !!(contactAPreremplir && contactAPreremplir.pourOrdonnance);
       if (!id && contactAPreremplir) {
         ['profilId', 'nom', 'specialite', 'adresse'].forEach(function (k) { c[k] = contactAPreremplir[k] || c[k]; });
@@ -530,10 +561,26 @@
         '<div class="champ" id="c-nom"><label for="nom">Nom</label>' +
           '<input type="text" id="nom" name="nom" required autocomplete="off" placeholder="Ex. : Dr Martin" value="' + echapper(c.nom) + '"></div>' +
         champSpecialite(c.specialite) +
-        '<div class="champ" id="c-telephone"><label for="telephone">Téléphone</label>' +
-          '<input type="tel" id="telephone" name="telephone" inputmode="tel" autocomplete="off" placeholder="Ex. : 04 78 00 00 00" value="' + echapper(c.telephone) + '"></div>' +
-        '<div class="champ"><label for="adresse">Adresse</label>' +
-          '<textarea id="adresse" name="adresse" rows="2" style="min-height:80px" placeholder="Numéro, rue, ville">' + echapper(c.adresse) + '</textarea></div>' +
+        '<div class="champ" id="c-email"><label for="email">Adresse e-mail</label>' +
+          '<input type="email" id="email" name="email" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Ex. : secretariat@cabinet.fr" value="' + echapper(c.email) + '"></div>' +
+        '<fieldset class="groupe-lieu"><legend id="titre-lieu1">' + (aDeuxLieux ? 'Lieu principal' : 'Lieu d\'exercice') + '</legend>' +
+          '<div class="champ" id="c-nomLieu1"' + (aDeuxLieux ? '' : ' hidden') + '><label for="nomLieu1">Nom du lieu (facultatif)</label>' +
+            '<input type="text" id="nomLieu1" name="nomLieu1" autocomplete="off" placeholder="Ex. : Cabinet" value="' + echapper(c.nomLieu1) + '"></div>' +
+          '<div class="champ" id="c-telephone"><label for="telephone">Téléphone</label>' +
+            '<input type="tel" id="telephone" name="telephone" inputmode="tel" autocomplete="off" placeholder="Ex. : 04 78 00 00 00" value="' + echapper(c.telephone) + '"></div>' +
+          '<div class="champ"><label for="adresse">Adresse</label>' +
+            '<textarea id="adresse" name="adresse" rows="2" style="min-height:80px" placeholder="Numéro, rue, ville">' + echapper(c.adresse) + '</textarea></div>' +
+        '</fieldset>' +
+        '<button type="button" class="btn secondaire large" id="ajouter-lieu2"' + (aDeuxLieux ? ' hidden' : '') + '>' + ICONE_PLUS + 'Ajouter un 2e lieu d\'exercice</button>' +
+        '<fieldset class="groupe-lieu" id="lieu2"' + (aDeuxLieux ? '' : ' hidden') + '><legend>2e lieu d\'exercice</legend>' +
+          '<div class="champ"><label for="nomLieu2">Nom du lieu (facultatif)</label>' +
+            '<input type="text" id="nomLieu2" name="nomLieu2" autocomplete="off" placeholder="Ex. : Clinique du Parc" value="' + echapper(c.nomLieu2) + '"></div>' +
+          '<div class="champ" id="c-telephone2"><label for="telephone2">Téléphone</label>' +
+            '<input type="tel" id="telephone2" name="telephone2" inputmode="tel" autocomplete="off" placeholder="Ex. : 04 78 00 00 00" value="' + echapper(c.telephone2) + '"></div>' +
+          '<div class="champ"><label for="adresse2">Adresse</label>' +
+            '<textarea id="adresse2" name="adresse2" rows="2" style="min-height:80px" placeholder="Numéro, rue, ville">' + echapper(c.adresse2) + '</textarea></div>' +
+          '<button type="button" class="btn danger large" id="retirer-lieu2">Retirer ce 2e lieu</button>' +
+        '</fieldset>' +
         '<div class="actions">' +
           '<button type="submit" class="btn large">Enregistrer</button>' +
           '<button type="button" class="btn secondaire large" id="annuler">Annuler</button>' +
@@ -542,6 +589,21 @@
 
       document.getElementById('annuler').addEventListener('click', retour);
       if (!id) document.getElementById('nom').focus();
+      function afficherLieu2(oui) {
+        document.getElementById('lieu2').hidden = !oui;
+        document.getElementById('ajouter-lieu2').hidden = oui;
+        document.getElementById('c-nomLieu1').hidden = !oui;
+        document.getElementById('titre-lieu1').textContent = oui ? 'Lieu principal' : 'Lieu d\'exercice';
+      }
+      document.getElementById('ajouter-lieu2').addEventListener('click', function () {
+        afficherLieu2(true);
+        document.getElementById('nomLieu2').focus();
+      });
+      document.getElementById('retirer-lieu2').addEventListener('click', function () {
+        ['nomLieu2', 'telephone2', 'adresse2'].forEach(function (n) { document.getElementById(n).value = ''; });
+        afficherLieu2(false);
+        document.getElementById('ajouter-lieu2').focus();
+      });
       document.getElementById('form').addEventListener('submit', function (e) {
         e.preventDefault();
         var f = e.target;
@@ -551,14 +613,19 @@
         var ok = true;
         if (!v('nom')) { signalerErreur('nom', 'Indiquez le nom.'); ok = false; }
         if (v('telephone') && numeroAppel(v('telephone')).replace('+', '').length < 4) { signalerErreur('telephone', 'Ce numéro semble incomplet.'); ok = false; }
+        if (v('telephone2') && numeroAppel(v('telephone2')).replace('+', '').length < 4) { signalerErreur('telephone2', 'Ce numéro semble incomplet.'); ok = false; }
+        if (v('email') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('email'))) { signalerErreur('email', 'Cette adresse e-mail semble incomplète.'); ok = false; }
         if (!ok) { f.querySelector('.invalide input').focus(); return; }
+        var deuxLieux = !!(v('telephone2') || v('adresse2'));
         var maintenant = new Date().toISOString();
         var idContact = id || DB.nouvelId();
         if (!id && pourOrdonnance) dernierContactCree = idContact;   // sera choisi au retour dans l'ordonnance
         DB.enregistrer('contacts', {
           id: idContact,
           profilId: f.elements.profilId.value === 'p2' ? 'p2' : 'p1',
-          nom: v('nom'), specialite: v('specialite'), telephone: v('telephone'), adresse: v('adresse'),
+          nom: v('nom'), specialite: v('specialite'), email: v('email'),
+          nomLieu1: deuxLieux ? v('nomLieu1') : '', telephone: v('telephone'), adresse: v('adresse'),
+          nomLieu2: deuxLieux ? v('nomLieu2') : '', telephone2: deuxLieux ? v('telephone2') : '', adresse2: deuxLieux ? v('adresse2') : '',
           creeLe: c.creeLe || maintenant, modifieLe: maintenant
         }).then(function () {
           message(id ? 'Contact modifié' : 'Contact ajouté');
@@ -654,7 +721,11 @@
 
     var description = [];
     if (r.motif) description.push('Motif : ' + r.motif);
-    if (contact && contact.telephone) description.push('Téléphone : ' + contact.telephone);
+    if (contact) {
+      var tel = lieuPourAdresse(contact, r.adresse).telephone || contact.telephone || contact.telephone2;
+      if (tel) description.push('Téléphone : ' + tel);
+      if (contact.email) description.push('E-mail : ' + contact.email);
+    }
     if ((r.documents || []).length) description.push('Documents à apporter :\n' + r.documents.map(function (d) { return '- ' + d.texte; }).join('\n'));
     if (r.questions) description.push('Questions à poser :\n' + r.questions);
 
@@ -774,7 +845,9 @@
     var contacts = d.contacts.filter(function (c) { return c && c.id && c.nom; }).map(function (c) {
       return {
         id: chaine(c.id), profilId: pid(c.profilId), nom: chaine(c.nom), specialite: chaine(c.specialite),
-        telephone: chaine(c.telephone), adresse: chaine(c.adresse), creeLe: chaine(c.creeLe), modifieLe: chaine(c.modifieLe)
+        telephone: chaine(c.telephone), adresse: chaine(c.adresse), email: chaine(c.email), nomLieu1: chaine(c.nomLieu1),
+        nomLieu2: chaine(c.nomLieu2), telephone2: chaine(c.telephone2), adresse2: chaine(c.adresse2),
+        creeLe: chaine(c.creeLe), modifieLe: chaine(c.modifieLe)
       };
     });
     var lesProfils = Array.isArray(d.profils) && d.profils.length === 2
@@ -1462,7 +1535,13 @@
         (!passe ? '<section class="bloc"><h3>Rappel</h3>' +
           '<button type="button" class="btn large" id="agenda">' + ICONE_CLOCHE + 'Ajouter à mon agenda</button>' +
           '<p class="aide">Crée un fichier pour l\'agenda du téléphone, avec une alerte la veille' + (r.heure ? ' à la même heure' : ' à 9 h') + '.</p></section>' : '') +
-        (contact && numeroAppel(contact.telephone) ? '<section class="bloc"><h3>Téléphone</h3>' + boutonAppeler(contact) + '</section>' : '') +
+        (function () {
+          if (!contact) return '';
+          var l = lieux(contact), ici = lieuPourAdresse(contact, r.adresse);
+          var ordre = [ici].concat(l.filter(function (x) { return x.n !== ici.n; }));
+          var boutons = ordre.map(function (x) { return boutonAppeler(x.telephone, l.length > 1 ? x.nom : ''); }).join('');
+          return (boutons || contact.email) ? '<section class="bloc"><h3>Contacter ' + echapper(contact.nom) + '</h3>' + boutons + boutonEmail(contact.email) + '</section>' : '';
+        })() +
         '<section class="bloc"><h3>Adresse</h3>' +
           (r.adresse
             ? '<p class="texte-libre">' + echapper(r.adresse) + '</p>' +
@@ -1626,8 +1705,12 @@
         var siens = contacts.filter(function (c) { return profilDe(c) === p; });
         choix.innerHTML = '<option value="">' + (siens.length ? '— Choisir un contact —' : '(aucun contact pour ' + echapper(profil(p).prenom) + ')') + '</option>' +
           siens.map(function (c) {
-            return '<option value="' + echapper(c.id) + '"' + (c.id === f.elements.contactId.value ? ' selected' : '') + '>' +
-              echapper(c.nom + (c.specialite ? ' — ' + c.specialite : '')) + '</option>';
+            var l = lieux(c);
+            var ici = c.id === f.elements.contactId.value ? lieuPourAdresse(c, f.elements.adresse.value) : null;
+            return l.map(function (x) {
+              return '<option value="' + echapper(c.id + '|' + x.n) + '"' + (ici && ici.n === x.n ? ' selected' : '') + '>' +
+                echapper(c.nom + (l.length > 1 ? ' — ' + x.nom : (c.specialite ? ' — ' + c.specialite : ''))) + '</option>';
+            }).join('');
           }).join('');
         choix.disabled = !siens.length;
       }
@@ -1637,12 +1720,14 @@
           x.addEventListener('change', function () { f.elements.contactId.value = ''; remplirChoix(); });
         });
         choix.addEventListener('change', function () {
-          var c = contacts.filter(function (x) { return x.id === choix.value; })[0];
+          var morceaux = choix.value.split('|');
+          var c = contacts.filter(function (x) { return x.id === morceaux[0]; })[0];
           f.elements.contactId.value = c ? c.id : '';
           if (!c) return;
+          var lieu = lieux(c).filter(function (x) { return String(x.n) === morceaux[1]; })[0] || lieux(c)[0];
           f.elements.medecin.value = c.nom;
           f.elements.specialite.value = c.specialite || '';
-          f.elements.adresse.value = c.adresse || '';
+          f.elements.adresse.value = lieu.adresse || '';
           message('Rempli avec ' + c.nom);
         });
         f.elements.medecin.addEventListener('input', function () { f.elements.contactId.value = ''; choix.value = ''; });
@@ -1800,7 +1885,8 @@
       });
     }).concat([
       { p: 'p1', nom: 'Dr Sophie Lambert', specialite: 'Médecin généraliste', telephone: '04 78 00 00 01', adresse: '12 rue des Tilleuls, 69003 Lyon' },
-      { p: 'p1', nom: 'Dr Karim Benali', specialite: 'Ophtalmologue', telephone: '04 78 00 00 02', adresse: 'Clinique du Parc, 155 boulevard Stalingrad, 69006 Lyon' },
+      { p: 'p1', nom: 'Dr Karim Benali', specialite: 'Ophtalmologue', telephone: '04 78 00 00 02', adresse: 'Clinique du Parc, 155 boulevard Stalingrad, 69006 Lyon',
+        email: 'cabinet.benali@example.com', nomLieu1: 'Clinique du Parc', nomLieu2: 'Cabinet de Villeurbanne', telephone2: '04 78 00 00 05', adresse2: '10 cours Émile Zola, 69100 Villeurbanne' },
       { p: 'p1', nom: 'Pharmacie des Tilleuls', specialite: 'Pharmacie', telephone: '04 78 00 00 03', adresse: '14 rue des Tilleuls, 69003 Lyon' },
       { p: 'p2', nom: 'Dr Sophie Lambert', specialite: 'Médecin généraliste', telephone: '04 78 00 00 01', adresse: '12 rue des Tilleuls, 69003 Lyon' },
       { p: 'p2', nom: 'Dr Claire Fontaine', specialite: 'Dermatologue', telephone: '04 78 00 00 04', adresse: '7 rue Garibaldi, 69006 Lyon' },
@@ -1808,7 +1894,8 @@
     ].map(function (c, i) {
       return DB.enregistrer('contacts', {
         id: 'exemple-contact' + i + DB.nouvelId(), profilId: c.p, nom: c.nom, specialite: c.specialite,
-        telephone: c.telephone, adresse: c.adresse, creeLe: maintenant, modifieLe: maintenant
+        telephone: c.telephone, adresse: c.adresse, email: c.email || '', nomLieu1: c.nomLieu1 || '',
+        nomLieu2: c.nomLieu2 || '', telephone2: c.telephone2 || '', adresse2: c.adresse2 || '', creeLe: maintenant, modifieLe: maintenant
       });
     }))).then(ajouterOrdonnanceExemple).then(function () {
       message('Exemples ajoutés');

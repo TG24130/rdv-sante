@@ -317,3 +317,14 @@ label.btn:has(+ .cache:focus-visible) { outline: 3px solid #f0a020; outline-offs
 .visionneuse.agrandi .visionneuse-image img { max-width: none; width: 220%; }
 
 .etapes { margin: 0; padding-left: 26px; display: grid; gap: 8px; }
+
+/* Lieux d'exercice et e-mail */
+.lieu { display: grid; gap: 10px; }
+.lieu.plusieurs { border-top: 1px solid var(--trait); padding-top: 12px; }
+.lieu h4 { margin: 0; font-size: 18px; color: var(--c, var(--bleu)); }
+.btn > span { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.btn small { font-size: 15px; font-weight: 400; opacity: .92; overflow-wrap: anywhere; }
+.groupe-lieu { border: 2px solid var(--trait); border-radius: var(--rayon); padding: 14px; }
+.groupe-lieu legend { padding: 0 6px; margin-bottom: 0; font-size: 18px; }
+.groupe-lieu[hidden], .champ[hidden], .btn[hidden] { display: none; }
+.btn.appeler { min-height: 60px; }

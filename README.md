@@ -12,7 +12,7 @@ puis ouvrir http://localhost:8000.
 1. [x] Ajout et liste des rendez-vous
 2. [x] Fiche + 2 profils (liste commune en couleur, filtre Tous / prénom)
 3. [x] Calendrier (mois, lundi en premier, couleurs des profils)
-4. [x] Contacts (un carnet par profil, bouton Appeler, lien avec les rendez-vous)
+4. [x] Contacts (un carnet par profil, e-mail, 2e lieu d'exercice, boutons Appeler / E-mail / Itinéraire)
 5. [x] Rappels (.ics, alerte la veille) et sauvegarde (export / import JSON)
 5 bis. [x] Ordonnances par profil : photo ou PDF, historique par soignant
 6 bis. [x] Agenda commun : échange des rendez-vous entre deux téléphones (AirDrop), fusion sans effacement,
